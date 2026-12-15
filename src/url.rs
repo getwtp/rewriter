@@ -29,7 +29,7 @@ pub fn map_bytes(value: &[u8], origin: &str, prefix: &str) -> Option<Vec<u8>> {
 
     if let Some(rest) = value.strip_prefix(b"//") {
         let (host, tail) = split_authority(rest);
-        if !same_authority(host, authority) {
+        if !same_authority(host, authority, scheme) {
             return None;
         }
         return Some(inside(prefix, origin, tail));
@@ -39,7 +39,9 @@ pub fn map_bytes(value: &[u8], origin: &str, prefix: &str) -> Option<Vec<u8>> {
     }
 
     let (value_scheme, value_authority, tail) = split_url(value)?;
-    if !value_scheme.eq_ignore_ascii_case(scheme) || !same_authority(value_authority, authority) {
+    if !value_scheme.eq_ignore_ascii_case(scheme)
+        || !same_authority(value_authority, authority, scheme)
+    {
         return None;
     }
     Some(inside(prefix, origin, tail))
@@ -82,9 +84,43 @@ fn trim(value: &[u8]) -> &[u8] {
     &value[start..end]
 }
 
-/// Two authorities name the same origin when they agree case-insensitively.
-fn same_authority(a: &[u8], b: &[u8]) -> bool {
-    a.eq_ignore_ascii_case(b)
+/// Two authorities name the same origin when they agree case-insensitively, and
+/// when a port that is the scheme's default is written on one side only:
+/// `http://example.com:80` and `http://example.com` are one origin to the
+/// browser, so they are one origin here.
+fn same_authority(a: &[u8], b: &[u8], scheme: &[u8]) -> bool {
+    if a.eq_ignore_ascii_case(b) {
+        return true;
+    }
+    let Some(port) = default_port(scheme) else {
+        return false;
+    };
+    without_default_port(a, port).eq_ignore_ascii_case(without_default_port(b, port))
+}
+
+/// The port a scheme leaves implicit, and which a browser therefore drops.
+fn default_port(scheme: &[u8]) -> Option<&'static [u8]> {
+    if scheme.eq_ignore_ascii_case(b"http") {
+        Some(b"80")
+    } else if scheme.eq_ignore_ascii_case(b"https") {
+        Some(b"443")
+    } else {
+        None
+    }
+}
+
+/// `authority` as the browser would write it: without a trailing default port.
+fn without_default_port<'a>(authority: &'a [u8], port: &[u8]) -> &'a [u8] {
+    match authority.len().checked_sub(port.len() + 1) {
+        Some(at)
+            if at > 0
+                && authority[at] == b':'
+                && authority[at + 1..].eq_ignore_ascii_case(port) =>
+        {
+            &authority[..at]
+        }
+        _ => authority,
+    }
 }
 
 /// `scheme://authority/rest`, without inventing anything for a URL that is not

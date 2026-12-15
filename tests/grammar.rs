@@ -19,6 +19,11 @@ fn css(input: &str) -> String {
     String::from_utf8(out).expect("rewritten CSS stays UTF-8")
 }
 
+fn html_at(origin: &str, input: &str) -> String {
+    let out = Rewriter::new(origin, PREFIX).rewrite_html(input.as_bytes());
+    String::from_utf8(out).expect("rewritten HTML stays UTF-8")
+}
+
 /// `<prefix><origin>` is what every mapped URL starts with.
 const INSIDE: &str = "/sw/http://127.0.0.1:8080";
 
@@ -159,6 +164,95 @@ fn a_protocol_relative_url_on_the_target_is_mapped() {
     assert_eq!(
         html(r#"<img src="//127.0.0.1:8080/a.png">"#),
         format!(r#"<img src="{INSIDE}/a.png">"#)
+    );
+}
+
+#[test]
+fn an_explicit_default_port_on_the_url_matches_the_origin() {
+    // The browser serialises `http://example.com:80/a.png` to
+    // `http://example.com/a.png`: same origin as the target, so the same request.
+    assert_eq!(
+        html_at(
+            "http://example.com",
+            r#"<img src="http://example.com:80/a.png">"#
+        ),
+        r#"<img src="/sw/http://example.com/a.png">"#
+    );
+    assert_eq!(
+        html_at(
+            "http://example.com",
+            r#"<img src="http://EXAMPLE.com:80/a.png">"#
+        ),
+        r#"<img src="/sw/http://example.com/a.png">"#
+    );
+    assert_eq!(
+        html_at(
+            "http://example.com",
+            r#"<img src="//example.com:80/a.png">"#
+        ),
+        r#"<img src="/sw/http://example.com/a.png">"#
+    );
+}
+
+#[test]
+fn an_explicit_default_port_on_the_origin_matches_the_url() {
+    assert_eq!(
+        html_at(
+            "http://example.com:80",
+            r#"<img src="http://example.com/a.png">"#
+        ),
+        r#"<img src="/sw/http://example.com:80/a.png">"#
+    );
+}
+
+#[test]
+fn a_default_port_is_the_one_its_own_scheme_has() {
+    assert_eq!(
+        html_at(
+            "https://example.com",
+            r#"<img src="https://example.com:443/a.png">"#
+        ),
+        r#"<img src="/sw/https://example.com/a.png">"#
+    );
+    // `:80` is not https's default, and `:443` is not http's.
+    assert_eq!(
+        html_at(
+            "https://example.com",
+            r#"<img src="https://example.com:80/a.png">"#
+        ),
+        r#"<img src="https://example.com:80/a.png">"#
+    );
+    assert_eq!(
+        html_at(
+            "http://example.com",
+            r#"<img src="http://example.com:443/a.png">"#
+        ),
+        r#"<img src="http://example.com:443/a.png">"#
+    );
+}
+
+#[test]
+fn a_non_default_port_is_still_a_different_origin() {
+    assert_eq!(
+        html_at(
+            "http://example.com",
+            r#"<img src="http://example.com:8080/a.png">"#
+        ),
+        r#"<img src="http://example.com:8080/a.png">"#
+    );
+    assert_eq!(
+        html_at(
+            "http://example.com:8080",
+            r#"<img src="http://example.com:80/a.png">"#
+        ),
+        r#"<img src="http://example.com:80/a.png">"#
+    );
+    assert_eq!(
+        html_at(
+            "http://example.com:8080",
+            r#"<img src="http://example.com:8081/a.png">"#
+        ),
+        r#"<img src="http://example.com:8081/a.png">"#
     );
 }
 
