@@ -20,9 +20,9 @@
 //!
 //! What is mapped, and what is not:
 //!
-//! - HTML attributes `href`, `src`, `srcset`, `action`, `poster`, `formaction`,
-//!   and CSS `url()` inside a `style` attribute, a `<style>` block, or a CSS
-//!   response body.
+//! - HTML attributes `href`, `xlink:href`, `src`, `srcset`, `imagesrcset`,
+//!   `action`, `poster`, `formaction`, `data`, and CSS `url()` inside a `style`
+//!   attribute, a `<style>` block, or a CSS response body.
 //! - A relative URL is left alone: it already resolves inside the prefix, so
 //!   rewriting it would change nothing.
 //! - Anything on another origin is left alone, so traffic that was going direct

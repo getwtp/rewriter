@@ -21,7 +21,7 @@ relay, and the page is missing pieces. The corpus recorded exactly that as
 
 | Where | What | Example |
 |---|---|---|
-| HTML attributes | `href`, `src`, `srcset`, `action`, `poster`, `formaction` | `<img src="/a.png">` → `<img src="/sw/http://host/a.png">` |
+| HTML attributes | `href`, `xlink:href`, `src`, `srcset`, `imagesrcset`, `action`, `poster`, `formaction`, `data` | `<img src="/a.png">` → `<img src="/sw/http://host/a.png">` |
 | HTML `style` attribute and `<style>` block | `url()` values | `background: url(/bg.png)` |
 | A CSS response body | `url()` values | `@font-face { src: url(/f.woff2) }` |
 

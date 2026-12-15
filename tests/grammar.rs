@@ -281,6 +281,42 @@ fn an_unquoted_value_is_mapped() {
 }
 
 #[test]
+fn an_object_data_url_is_mapped() {
+    assert_eq!(
+        html(r#"<object data="/movie.swf"></object>"#),
+        format!(r#"<object data="{INSIDE}/movie.swf"></object>"#)
+    );
+}
+
+#[test]
+fn a_custom_data_attribute_is_not_a_url() {
+    let body = r#"<img data-src="/a.png" datasrc="/b.png" data-id="c">"#;
+    assert_eq!(html(body), body);
+}
+
+#[test]
+fn a_link_imagesrcset_is_mapped_candidate_by_candidate() {
+    assert_eq!(
+        html(r#"<link rel="preload" as="image" imagesrcset="/a.png 1x, /b.png 2x">"#),
+        format!(
+            r#"<link rel="preload" as="image" imagesrcset="{INSIDE}/a.png 1x, {INSIDE}/b.png 2x">"#
+        )
+    );
+}
+
+#[test]
+fn an_svg_xlink_href_is_mapped() {
+    assert_eq!(
+        html(r#"<image xlink:href="/x.png"/>"#),
+        format!(r#"<image xlink:href="{INSIDE}/x.png"/>"#)
+    );
+    assert_eq!(
+        html(r#"<use xlink:href="/s.svg#a"></use>"#),
+        format!(r#"<use xlink:href="{INSIDE}/s.svg#a"></use>"#)
+    );
+}
+
+#[test]
 fn a_single_quoted_value_is_mapped() {
     assert_eq!(
         html(r#"<img src='/logo.png'>"#),

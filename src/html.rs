@@ -10,14 +10,18 @@ use crate::scan::{find, find_end_tag, is_ws};
 use crate::url;
 
 /// Attributes whose value is a URL the browser will fetch.
-const URL_ATTRS: [&[u8]; 6] = [
+const URL_ATTRS: [&[u8]; 7] = [
     b"href",
+    b"xlink:href",
     b"src",
     b"action",
     b"poster",
     b"formaction",
-    b"srcset",
+    b"data",
 ];
+
+/// Attributes whose value is a srcset: a list of URLs, each with a descriptor.
+const SRC_SET_ATTRS: [&[u8]; 2] = [b"srcset", b"imagesrcset"];
 
 /// Elements whose content is not markup. Only `style` is rewritten inside.
 const RAW_TEXT: [&[u8]; 4] = [b"script", b"style", b"textarea", b"title"];
@@ -198,7 +202,7 @@ impl Scanner<'_> {
             self.out.extend_from_slice(&out);
             return;
         }
-        let out = if is(name, b"srcset") {
+        let out = if SRC_SET_ATTRS.contains(&name) {
             Some(srcset(value, self.origin, self.prefix))
         } else if URL_ATTRS.contains(&name) {
             url::map_bytes(value, self.origin, self.prefix)
