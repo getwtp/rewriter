@@ -23,6 +23,97 @@ fn css(input: &str) -> String {
 const INSIDE: &str = "/sw/http://127.0.0.1:8080";
 
 #[test]
+fn a_latin1_attribute_value_is_still_mapped() {
+    // A windows-1252 page is bytes, not text. The high byte is the origin's
+    // business; the URL in front of it is still ours to map.
+    let out = html_bytes(b"<img src=\"/caf\xe9.png\">");
+    assert_eq!(
+        out,
+        [
+            b"<img src=\"".as_slice(),
+            INSIDE.as_bytes(),
+            b"/caf\xe9.png\">"
+        ]
+        .concat()
+    );
+    let out = html_bytes(b"<a href=\"http://127.0.0.1:8080/caf\xe9.png\">x</a>");
+    assert_eq!(
+        out,
+        [
+            b"<a href=\"".as_slice(),
+            INSIDE.as_bytes(),
+            b"/caf\xe9.png\">x</a>"
+        ]
+        .concat()
+    );
+}
+
+#[test]
+fn a_latin1_srcset_candidate_is_still_mapped() {
+    let out = html_bytes(b"<img srcset=\"/a.png 1x, /caf\xe9.png 2x\">");
+    assert_eq!(
+        out,
+        [
+            b"<img srcset=\"".as_slice(),
+            INSIDE.as_bytes(),
+            b"/a.png 1x, ",
+            INSIDE.as_bytes(),
+            b"/caf\xe9.png 2x\">"
+        ]
+        .concat()
+    );
+}
+
+#[test]
+fn a_latin1_value_in_a_css_context_is_still_mapped() {
+    let want = [
+        b"a { background: url(".as_slice(),
+        INSIDE.as_bytes(),
+        b"/caf\xe9.png) }",
+    ]
+    .concat();
+    assert_eq!(css_bytes(b"a { background: url(/caf\xe9.png) }"), want);
+    let want = [
+        b"<style>a { background: url(\"".as_slice(),
+        INSIDE.as_bytes(),
+        b"/caf\xe9.png\") }</style>",
+    ]
+    .concat();
+    assert_eq!(
+        html_bytes(b"<style>a { background: url(\"/caf\xe9.png\") }</style>"),
+        want
+    );
+    let want = [
+        b"<div style=\"background: url(".as_slice(),
+        INSIDE.as_bytes(),
+        b"/caf\xe9.png)\">x</div>",
+    ]
+    .concat();
+    assert_eq!(
+        html_bytes(b"<div style=\"background: url(/caf\xe9.png)\">x</div>"),
+        want
+    );
+}
+
+#[test]
+fn a_latin1_value_that_is_not_ours_is_left_alone() {
+    // Mapping is not a licence to rewrite: a value that is not ours comes back
+    // byte for byte, high byte included.
+    let input: &[u8] = b"<img src=\"caf\xe9.png\"><img src=\"https://cdn.other.test/caf\xe9.png\">";
+    assert_eq!(html_bytes(input), input);
+    let input: &[u8] = b"a { background: url(https://cdn.other.test/caf\xe9.png) }";
+    assert_eq!(css_bytes(input), input);
+}
+
+fn html_bytes(input: &[u8]) -> Vec<u8> {
+    Rewriter::new(ORIGIN, PREFIX).rewrite_html(input)
+}
+
+fn css_bytes(input: &[u8]) -> Vec<u8> {
+    Rewriter::new(ORIGIN, PREFIX).rewrite_css(input)
+}
+
+#[test]
 fn a_root_absolute_src_stays_inside_the_prefix() {
     assert_eq!(
         html(r#"<img src="/logo.png">"#),

@@ -198,24 +198,15 @@ impl Scanner<'_> {
             self.out.extend_from_slice(&out);
             return;
         }
-        let Ok(text) = std::str::from_utf8(value) else {
-            self.out.extend_from_slice(value);
-            return;
+        let out = if is(name, b"srcset") {
+            Some(srcset(value, self.origin, self.prefix))
+        } else if URL_ATTRS.contains(&name) {
+            url::map_bytes(value, self.origin, self.prefix)
+        } else {
+            None
         };
-        if is(name, b"srcset") {
-            let out = srcset(text, self.origin, self.prefix);
-            self.out.extend_from_slice(&out);
-            return;
-        }
-        if URL_ATTRS.contains(&name) {
-            if let Some(mapped) = url::map(text, self.origin, self.prefix) {
-                self.out.extend_from_slice(mapped.as_bytes());
-                return;
-            }
-        }
-        self.out.extend_from_slice(value);
+        self.out.extend_from_slice(out.as_deref().unwrap_or(value));
     }
-
     fn raw(&mut self, name: &[u8]) {
         let end = find_end_tag(&self.input[self.pos..], name)
             .map(|i| self.pos + i)
@@ -232,29 +223,27 @@ impl Scanner<'_> {
 
 /// Each candidate is a URL followed by an optional descriptor; the leading
 /// whitespace and the descriptor are the page's, so they are copied through.
-fn srcset(value: &str, origin: &str, prefix: &str) -> Vec<u8> {
-    let mut out = String::with_capacity(value.len() + 64);
-    for (i, candidate) in value.split(',').enumerate() {
+fn srcset(value: &[u8], origin: &str, prefix: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(value.len() + 64);
+    for (i, candidate) in value.split(|b| *b == b',').enumerate() {
         if i > 0 {
-            out.push(',');
+            out.push(b',');
         }
-        let bytes = candidate.as_bytes();
-        let lead = bytes.iter().take_while(|b| is_ws(**b)).count();
-        out.push_str(&candidate[..lead]);
-        let tail_start = bytes[lead..]
+        let lead = candidate.iter().take_while(|b| is_ws(**b)).count();
+        out.extend_from_slice(&candidate[..lead]);
+        let tail_start = candidate[lead..]
             .iter()
             .position(|b| is_ws(*b))
             .map(|at| lead + at)
             .unwrap_or(candidate.len());
         let candidate_url = &candidate[lead..tail_start];
-        let descriptor = &candidate[tail_start..];
-        match url::map(candidate_url, origin, prefix) {
-            Some(mapped) => out.push_str(&mapped),
-            None => out.push_str(candidate_url),
+        match url::map_bytes(candidate_url, origin, prefix) {
+            Some(mapped) => out.extend_from_slice(&mapped),
+            None => out.extend_from_slice(candidate_url),
         }
-        out.push_str(descriptor);
+        out.extend_from_slice(&candidate[tail_start..]);
     }
-    out.into_bytes()
+    out
 }
 
 fn is(name: &[u8], word: &[u8]) -> bool {

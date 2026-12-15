@@ -22,12 +22,9 @@ pub fn rewrite(input: &[u8], origin: &str, prefix: &str) -> Vec<u8> {
         if let Some((start, end, resume)) = url_value(input, pos) {
             out.extend_from_slice(&input[pos..start]);
             let value = &input[start..end];
-            match std::str::from_utf8(value) {
-                Ok(text) => match url::map(text.trim(), origin, prefix) {
-                    Some(mapped) => out.extend_from_slice(mapped.as_bytes()),
-                    None => out.extend_from_slice(value),
-                },
-                Err(_) => out.extend_from_slice(value),
+            match url::map_bytes(value, origin, prefix) {
+                Some(mapped) => out.extend_from_slice(&mapped),
+                None => out.extend_from_slice(value),
             }
             out.extend_from_slice(&input[end..resume]);
             pos = resume;

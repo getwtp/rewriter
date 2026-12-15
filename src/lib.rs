@@ -39,7 +39,7 @@ mod html;
 mod scan;
 mod url;
 
-pub use url::map;
+pub use url::{map, map_bytes};
 
 /// Maps the URLs that point at `origin` into `prefix`, leaving every other byte
 /// of the body alone.
