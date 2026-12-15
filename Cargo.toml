@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2021"
 description = "Prefix mapping for URL-bearing HTML attributes and CSS url() values"
 license = "AGPL-3.0-only"
+repository = "https://github.com/getwtp/rewriter"
+readme = "README.md"
+keywords = ["html", "css", "rewrite", "wasm", "proxy"]
+categories = ["web-programming", "wasm"]
 
 [lib]
 crate-type = ["rlib", "cdylib"]
