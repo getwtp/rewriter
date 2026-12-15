@@ -152,6 +152,24 @@ fn a_textarea_and_a_title_are_not_touched() {
 }
 
 #[test]
+fn a_raw_text_element_does_not_end_at_a_false_end_tag() {
+    // The browser reads `</textareab>` as textarea text, so the `img` inside it
+    // is never fetched and must not be mapped.
+    let body = r#"<textarea>a</textareab><img src="/x.png"></textarea>"#;
+    assert_eq!(html(body), body);
+    let body = r#"<title>a</titlex><img src="/x.png"></title>"#;
+    assert_eq!(html(body), body);
+}
+
+#[test]
+fn a_script_body_ends_only_at_a_real_end_tag() {
+    let body = r#"<script>var a = "</scripted>";</script>"#;
+    assert_eq!(html(body), body);
+    let body = r#"<script>var a = "</scripted><a href=/p>x";</script>"#;
+    assert_eq!(html(body), body);
+}
+
+#[test]
 fn a_comment_is_not_touched() {
     let body = r#"<!-- <img src="/x.png"> -->"#;
     assert_eq!(html(body), body);
@@ -182,6 +200,28 @@ fn a_style_block_rewrites_its_url_values() {
     assert_eq!(
         html(r#"<style>a { background: url(/bg.png) }</style>"#),
         format!(r#"<style>a {{ background: url({INSIDE}/bg.png) }}</style>"#)
+    );
+}
+
+#[test]
+fn a_style_block_ends_only_at_a_real_end_tag() {
+    // `</styled>` is CSS text, not an end tag: the browser keeps reading the
+    // block, so the `url()` after it is a live fetch and belongs in the prefix.
+    assert_eq!(
+        html("<style>a{}</styled>b{background:url(/bg.png)}</style>"),
+        format!("<style>a{{}}</styled>b{{background:url({INSIDE}/bg.png)}}</style>")
+    );
+    assert_eq!(
+        html("<style>a{}</style-x>b{background:url(/bg.png)}</style>"),
+        format!("<style>a{{}}</style-x>b{{background:url({INSIDE}/bg.png)}}</style>")
+    );
+}
+
+#[test]
+fn a_style_block_ends_at_an_uppercase_end_tag() {
+    assert_eq!(
+        html("<style>a{background:url(/bg.png)}</STYLE><p>x"),
+        format!("<style>a{{background:url({INSIDE}/bg.png)}}</STYLE><p>x")
     );
 }
 

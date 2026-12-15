@@ -6,7 +6,7 @@
 //! attribute order all fall through as bytes.
 
 use crate::css;
-use crate::scan::{find, find_ci, is_ws};
+use crate::scan::{find, find_end_tag, is_ws};
 use crate::url;
 
 /// Attributes whose value is a URL the browser will fetch.
@@ -217,10 +217,7 @@ impl Scanner<'_> {
     }
 
     fn raw(&mut self, name: &[u8]) {
-        let mut closer = Vec::with_capacity(name.len() + 2);
-        closer.extend_from_slice(b"</");
-        closer.extend_from_slice(name);
-        let end = find_ci(&self.input[self.pos..], &closer)
+        let end = find_end_tag(&self.input[self.pos..], name)
             .map(|i| self.pos + i)
             .unwrap_or(self.input.len());
         if is(name, b"style") {
