@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- Map `data` (`<object>`), `imagesrcset` (`<link>`) and `xlink:href` (SVG
+  `<image>` and `<use>`) as well, each candidate of `imagesrcset` on its own.
+- A `<style>`, `<script>`, `<textarea>` or `<title>` element now ends only at a
+  real end tag: `</styled` is text, so the CSS after it is mapped like the rest
+  of the block.
+- Attribute values and CSS `url()` values are read as bytes, so a page that is
+  not UTF-8 — a windows-1252 path — maps instead of being skipped.
+- An origin comparison ignores a port that is the scheme's default, so
+  `http://example.com:80/a.png` against `http://example.com` is the same origin,
+  as it is to the browser.
+
 ## 0.1.0 — 2026-12-15
 
 The first release as its own repository. It was written and tested inside
@@ -7,8 +20,7 @@ The first release as its own repository. It was written and tested inside
 corpus from two known gaps to none, and it left with its history.
 
 - Prefix mapping for URL-bearing HTML attributes — `href`, `src`, `srcset`,
-  `action`, `poster`, `data`, `formaction` and the rest of the table in
-  `src/html.rs` — and for `url()` values in CSS.
+  `action`, `poster`, `formaction` — and for `url()` values in CSS.
 - One rule only: a URL that resolves to the response's own target is
   re-expressed inside `/sw/`; anything else is returned exactly as the origin
   sent it, byte for byte.

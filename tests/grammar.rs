@@ -19,8 +19,104 @@ fn css(input: &str) -> String {
     String::from_utf8(out).expect("rewritten CSS stays UTF-8")
 }
 
+fn html_at(origin: &str, input: &str) -> String {
+    let out = Rewriter::new(origin, PREFIX).rewrite_html(input.as_bytes());
+    String::from_utf8(out).expect("rewritten HTML stays UTF-8")
+}
+
 /// `<prefix><origin>` is what every mapped URL starts with.
 const INSIDE: &str = "/sw/http://127.0.0.1:8080";
+
+#[test]
+fn a_latin1_attribute_value_is_still_mapped() {
+    // A windows-1252 page is bytes, not text. The high byte is the origin's
+    // business; the URL in front of it is still ours to map.
+    let out = html_bytes(b"<img src=\"/caf\xe9.png\">");
+    assert_eq!(
+        out,
+        [
+            b"<img src=\"".as_slice(),
+            INSIDE.as_bytes(),
+            b"/caf\xe9.png\">"
+        ]
+        .concat()
+    );
+    let out = html_bytes(b"<a href=\"http://127.0.0.1:8080/caf\xe9.png\">x</a>");
+    assert_eq!(
+        out,
+        [
+            b"<a href=\"".as_slice(),
+            INSIDE.as_bytes(),
+            b"/caf\xe9.png\">x</a>"
+        ]
+        .concat()
+    );
+}
+
+#[test]
+fn a_latin1_srcset_candidate_is_still_mapped() {
+    let out = html_bytes(b"<img srcset=\"/a.png 1x, /caf\xe9.png 2x\">");
+    assert_eq!(
+        out,
+        [
+            b"<img srcset=\"".as_slice(),
+            INSIDE.as_bytes(),
+            b"/a.png 1x, ",
+            INSIDE.as_bytes(),
+            b"/caf\xe9.png 2x\">"
+        ]
+        .concat()
+    );
+}
+
+#[test]
+fn a_latin1_value_in_a_css_context_is_still_mapped() {
+    let want = [
+        b"a { background: url(".as_slice(),
+        INSIDE.as_bytes(),
+        b"/caf\xe9.png) }",
+    ]
+    .concat();
+    assert_eq!(css_bytes(b"a { background: url(/caf\xe9.png) }"), want);
+    let want = [
+        b"<style>a { background: url(\"".as_slice(),
+        INSIDE.as_bytes(),
+        b"/caf\xe9.png\") }</style>",
+    ]
+    .concat();
+    assert_eq!(
+        html_bytes(b"<style>a { background: url(\"/caf\xe9.png\") }</style>"),
+        want
+    );
+    let want = [
+        b"<div style=\"background: url(".as_slice(),
+        INSIDE.as_bytes(),
+        b"/caf\xe9.png)\">x</div>",
+    ]
+    .concat();
+    assert_eq!(
+        html_bytes(b"<div style=\"background: url(/caf\xe9.png)\">x</div>"),
+        want
+    );
+}
+
+#[test]
+fn a_latin1_value_that_is_not_ours_is_left_alone() {
+    // Mapping is not a licence to rewrite: a value that is not ours comes back
+    // byte for byte, high byte included.
+    let input: &[u8] = b"<img src=\"caf\xe9.png\"><img src=\"https://cdn.other.test/caf\xe9.png\">";
+    assert_eq!(html_bytes(input), input);
+    let input: &[u8] = b"a { background: url(https://cdn.other.test/caf\xe9.png) }";
+    assert_eq!(css_bytes(input), input);
+}
+
+fn html_bytes(input: &[u8]) -> Vec<u8> {
+    Rewriter::new(ORIGIN, PREFIX).rewrite_html(input)
+}
+
+fn css_bytes(input: &[u8]) -> Vec<u8> {
+    Rewriter::new(ORIGIN, PREFIX).rewrite_css(input)
+}
 
 #[test]
 fn a_root_absolute_src_stays_inside_the_prefix() {
@@ -72,6 +168,95 @@ fn a_protocol_relative_url_on_the_target_is_mapped() {
 }
 
 #[test]
+fn an_explicit_default_port_on_the_url_matches_the_origin() {
+    // The browser serialises `http://example.com:80/a.png` to
+    // `http://example.com/a.png`: same origin as the target, so the same request.
+    assert_eq!(
+        html_at(
+            "http://example.com",
+            r#"<img src="http://example.com:80/a.png">"#
+        ),
+        r#"<img src="/sw/http://example.com/a.png">"#
+    );
+    assert_eq!(
+        html_at(
+            "http://example.com",
+            r#"<img src="http://EXAMPLE.com:80/a.png">"#
+        ),
+        r#"<img src="/sw/http://example.com/a.png">"#
+    );
+    assert_eq!(
+        html_at(
+            "http://example.com",
+            r#"<img src="//example.com:80/a.png">"#
+        ),
+        r#"<img src="/sw/http://example.com/a.png">"#
+    );
+}
+
+#[test]
+fn an_explicit_default_port_on_the_origin_matches_the_url() {
+    assert_eq!(
+        html_at(
+            "http://example.com:80",
+            r#"<img src="http://example.com/a.png">"#
+        ),
+        r#"<img src="/sw/http://example.com:80/a.png">"#
+    );
+}
+
+#[test]
+fn a_default_port_is_the_one_its_own_scheme_has() {
+    assert_eq!(
+        html_at(
+            "https://example.com",
+            r#"<img src="https://example.com:443/a.png">"#
+        ),
+        r#"<img src="/sw/https://example.com/a.png">"#
+    );
+    // `:80` is not https's default, and `:443` is not http's.
+    assert_eq!(
+        html_at(
+            "https://example.com",
+            r#"<img src="https://example.com:80/a.png">"#
+        ),
+        r#"<img src="https://example.com:80/a.png">"#
+    );
+    assert_eq!(
+        html_at(
+            "http://example.com",
+            r#"<img src="http://example.com:443/a.png">"#
+        ),
+        r#"<img src="http://example.com:443/a.png">"#
+    );
+}
+
+#[test]
+fn a_non_default_port_is_still_a_different_origin() {
+    assert_eq!(
+        html_at(
+            "http://example.com",
+            r#"<img src="http://example.com:8080/a.png">"#
+        ),
+        r#"<img src="http://example.com:8080/a.png">"#
+    );
+    assert_eq!(
+        html_at(
+            "http://example.com:8080",
+            r#"<img src="http://example.com:80/a.png">"#
+        ),
+        r#"<img src="http://example.com:80/a.png">"#
+    );
+    assert_eq!(
+        html_at(
+            "http://example.com:8080",
+            r#"<img src="http://example.com:8081/a.png">"#
+        ),
+        r#"<img src="http://example.com:8081/a.png">"#
+    );
+}
+
+#[test]
 fn href_and_action_and_poster_are_mapped() {
     assert_eq!(
         html(r#"<a href="/page">x</a>"#),
@@ -92,6 +277,42 @@ fn an_unquoted_value_is_mapped() {
     assert_eq!(
         html(r#"<img src=/logo.png>"#),
         format!(r#"<img src={INSIDE}/logo.png>"#)
+    );
+}
+
+#[test]
+fn an_object_data_url_is_mapped() {
+    assert_eq!(
+        html(r#"<object data="/movie.swf"></object>"#),
+        format!(r#"<object data="{INSIDE}/movie.swf"></object>"#)
+    );
+}
+
+#[test]
+fn a_custom_data_attribute_is_not_a_url() {
+    let body = r#"<img data-src="/a.png" datasrc="/b.png" data-id="c">"#;
+    assert_eq!(html(body), body);
+}
+
+#[test]
+fn a_link_imagesrcset_is_mapped_candidate_by_candidate() {
+    assert_eq!(
+        html(r#"<link rel="preload" as="image" imagesrcset="/a.png 1x, /b.png 2x">"#),
+        format!(
+            r#"<link rel="preload" as="image" imagesrcset="{INSIDE}/a.png 1x, {INSIDE}/b.png 2x">"#
+        )
+    );
+}
+
+#[test]
+fn an_svg_xlink_href_is_mapped() {
+    assert_eq!(
+        html(r#"<image xlink:href="/x.png"/>"#),
+        format!(r#"<image xlink:href="{INSIDE}/x.png"/>"#)
+    );
+    assert_eq!(
+        html(r#"<use xlink:href="/s.svg#a"></use>"#),
+        format!(r#"<use xlink:href="{INSIDE}/s.svg#a"></use>"#)
     );
 }
 
@@ -152,6 +373,24 @@ fn a_textarea_and_a_title_are_not_touched() {
 }
 
 #[test]
+fn a_raw_text_element_does_not_end_at_a_false_end_tag() {
+    // The browser reads `</textareab>` as textarea text, so the `img` inside it
+    // is never fetched and must not be mapped.
+    let body = r#"<textarea>a</textareab><img src="/x.png"></textarea>"#;
+    assert_eq!(html(body), body);
+    let body = r#"<title>a</titlex><img src="/x.png"></title>"#;
+    assert_eq!(html(body), body);
+}
+
+#[test]
+fn a_script_body_ends_only_at_a_real_end_tag() {
+    let body = r#"<script>var a = "</scripted>";</script>"#;
+    assert_eq!(html(body), body);
+    let body = r#"<script>var a = "</scripted><a href=/p>x";</script>"#;
+    assert_eq!(html(body), body);
+}
+
+#[test]
 fn a_comment_is_not_touched() {
     let body = r#"<!-- <img src="/x.png"> -->"#;
     assert_eq!(html(body), body);
@@ -182,6 +421,28 @@ fn a_style_block_rewrites_its_url_values() {
     assert_eq!(
         html(r#"<style>a { background: url(/bg.png) }</style>"#),
         format!(r#"<style>a {{ background: url({INSIDE}/bg.png) }}</style>"#)
+    );
+}
+
+#[test]
+fn a_style_block_ends_only_at_a_real_end_tag() {
+    // `</styled>` is CSS text, not an end tag: the browser keeps reading the
+    // block, so the `url()` after it is a live fetch and belongs in the prefix.
+    assert_eq!(
+        html("<style>a{}</styled>b{background:url(/bg.png)}</style>"),
+        format!("<style>a{{}}</styled>b{{background:url({INSIDE}/bg.png)}}</style>")
+    );
+    assert_eq!(
+        html("<style>a{}</style-x>b{background:url(/bg.png)}</style>"),
+        format!("<style>a{{}}</style-x>b{{background:url({INSIDE}/bg.png)}}</style>")
+    );
+}
+
+#[test]
+fn a_style_block_ends_at_an_uppercase_end_tag() {
+    assert_eq!(
+        html("<style>a{background:url(/bg.png)}</STYLE><p>x"),
+        format!("<style>a{{background:url({INSIDE}/bg.png)}}</STYLE><p>x")
     );
 }
 
