@@ -211,6 +211,7 @@ impl Scanner<'_> {
         };
         self.out.extend_from_slice(out.as_deref().unwrap_or(value));
     }
+
     fn raw(&mut self, name: &[u8]) {
         let end = find_end_tag(&self.input[self.pos..], name)
             .map(|i| self.pos + i)
