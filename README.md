@@ -23,6 +23,7 @@ relay, and the page is missing pieces. The corpus recorded exactly that as
 |---|---|---|
 | HTML attributes | `href`, `xlink:href`, `src`, `srcset`, `imagesrcset`, `action`, `poster`, `formaction`, `data` | `<img src="/a.png">` → `<img src="/sw/http://host/a.png">` |
 | HTML `style` attribute and `<style>` block | `url()` values | `background: url(/bg.png)` |
+| HTML `content` of a `<meta http-equiv="refresh">` | the `url=` value only | `content="0; url=/next"` → `content="0; url=/sw/http://host/next"` |
 | A CSS response body | `url()` values | `@font-face { src: url(/f.woff2) }` |
 
 Nothing else. A relative URL is left alone (it already works), a URL on another
@@ -30,6 +31,11 @@ origin is left alone (that traffic was going direct), and a `mailto:`, `data:`,
 `javascript:` or `#fragment` is not a network URL at all. A literal `%` in a
 mapped path is escaped once more, because the worker decodes the prefix slice;
 the crate's tests assert that whatever it writes decodes back to the same target.
+
+A `meta` refresh is a navigation the browser performs without a status line, so
+it is mapped the way the worker maps a `Refresh:` header: only the `url=` value
+moves into the prefix, and the delay, the spacing and the quotes stay the
+page's. `http-equiv` may come before or after `content`.
 
 ## What it is not
 

@@ -305,6 +305,64 @@ fn a_link_imagesrcset_is_mapped_candidate_by_candidate() {
 }
 
 #[test]
+fn a_meta_refresh_url_is_mapped() {
+    // A refresh is a navigation: the browser reads `url=` and goes there, so a
+    // root-absolute value has to stay inside the prefix like an `href`.
+    assert_eq!(
+        html(r#"<meta http-equiv="refresh" content="0; url=/next">"#),
+        format!(r#"<meta http-equiv="refresh" content="0; url={INSIDE}/next">"#)
+    );
+}
+
+#[test]
+fn a_meta_refresh_url_keeps_its_delay_spacing_and_quotes() {
+    assert_eq!(
+        html(r#"<meta http-equiv="refresh" content="5; URL='/next'">"#),
+        format!(r#"<meta http-equiv="refresh" content="5; URL='{INSIDE}/next'">"#)
+    );
+    assert_eq!(
+        html(r#"<meta http-equiv='refresh' content=' 3 ;  url = "/next" '>"#),
+        format!(r#"<meta http-equiv='refresh' content=' 3 ;  url = "{INSIDE}/next" '>"#)
+    );
+}
+
+#[test]
+fn a_meta_refresh_url_is_mapped_whatever_the_attribute_order() {
+    // `http-equiv` after `content` is still a live refresh, so the pass reads the
+    // whole tag before it decides.
+    assert_eq!(
+        html(r#"<meta content="0;url=/next" http-equiv=refresh>"#),
+        format!(r#"<meta content="0;url={INSIDE}/next" http-equiv=refresh>"#)
+    );
+    assert_eq!(
+        html(r#"<META CONTENT="0;url=/next" HTTP-EQUIV="Refresh">"#),
+        format!(r#"<META CONTENT="0;url={INSIDE}/next" HTTP-EQUIV="Refresh">"#)
+    );
+}
+
+#[test]
+fn a_meta_refresh_value_that_is_not_a_url_is_left_alone() {
+    // No `url=`: the delay is all there is, and it is not a URL.
+    let body = r#"<meta http-equiv="refresh" content="5">"#;
+    assert_eq!(html(body), body);
+    // A refresh to another origin was going direct.
+    let body = r#"<meta http-equiv="refresh" content="0; url=https://other.test/next">"#;
+    assert_eq!(html(body), body);
+    // A relative one already resolves inside the prefix.
+    let body = r#"<meta http-equiv="refresh" content="0; url=next.html">"#;
+    assert_eq!(html(body), body);
+}
+
+#[test]
+fn a_content_attribute_that_is_not_a_meta_refresh_is_left_alone() {
+    let body =
+        r#"<meta name="description" content="url=/next"><div content="0; url=/next">x</div>"#;
+    assert_eq!(html(body), body);
+    let body = r#"<meta http-equiv="content-type" content="0; url=/next">"#;
+    assert_eq!(html(body), body);
+}
+
+#[test]
 fn an_svg_xlink_href_is_mapped() {
     assert_eq!(
         html(r#"<image xlink:href="/x.png"/>"#),

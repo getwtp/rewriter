@@ -33,6 +33,7 @@ pub fn rewrite(input: &[u8], origin: &str, prefix: &str) -> Vec<u8> {
         out: Vec::with_capacity(input.len() + input.len() / 8 + 64),
         origin,
         prefix,
+        refresh: false,
     };
     scanner.run();
     scanner.out
@@ -44,6 +45,9 @@ struct Scanner<'a> {
     out: Vec<u8>,
     origin: &'a str,
     prefix: &'a str,
+    /// The tag being scanned is a `meta` that declares a refresh, so its
+    /// `content` is a navigation rather than text.
+    refresh: bool,
 }
 
 impl Scanner<'_> {
@@ -113,7 +117,9 @@ impl Scanner<'_> {
         }
         let name = self.input[start..self.pos].to_ascii_lowercase();
         self.out.extend_from_slice(&self.input[start..self.pos]);
+        self.refresh = is(&name, b"meta") && declares_refresh(self.input, self.pos);
         self.attributes();
+        self.refresh = false;
         if RAW_TEXT.contains(&name.as_slice()) {
             self.raw(&name);
         }
@@ -202,6 +208,12 @@ impl Scanner<'_> {
             self.out.extend_from_slice(&out);
             return;
         }
+        if is(name, b"content") && self.refresh {
+            if let Some(out) = refresh(value, self.origin, self.prefix) {
+                self.out.extend_from_slice(&out);
+                return;
+            }
+        }
         let out = if SRC_SET_ATTRS.contains(&name) {
             Some(srcset(value, self.origin, self.prefix))
         } else if URL_ATTRS.contains(&name) {
@@ -224,6 +236,126 @@ impl Scanner<'_> {
         }
         self.pos = end;
     }
+}
+
+/// Whether a `meta` element whose attributes start at `at` declares
+/// `http-equiv="refresh"`. Read before the attributes are emitted, because
+/// `http-equiv` comes after `content` as often as before it.
+fn declares_refresh(input: &[u8], mut at: usize) -> bool {
+    while let Some(&b) = input.get(at) {
+        if b == b'>' {
+            return false;
+        }
+        if is_ws(b) || b == b'/' {
+            at += 1;
+            continue;
+        }
+        let start = at;
+        while at < input.len() && !is_ws(input[at]) && !matches!(input[at], b'=' | b'>' | b'/') {
+            at += 1;
+        }
+        let name = &input[start..at];
+        while at < input.len() && is_ws(input[at]) {
+            at += 1;
+        }
+        if input.get(at) != Some(&b'=') {
+            continue;
+        }
+        at += 1;
+        while at < input.len() && is_ws(input[at]) {
+            at += 1;
+        }
+        let quote = input.get(at).copied().filter(|b| is_quote(*b));
+        if quote.is_some() {
+            at += 1;
+        }
+        let start = at;
+        match quote {
+            Some(q) => {
+                while at < input.len() && input[at] != q {
+                    at += 1;
+                }
+            }
+            None => {
+                while at < input.len() && !is_ws(input[at]) && input[at] != b'>' {
+                    at += 1;
+                }
+            }
+        }
+        let value = &input[start..at];
+        if quote.is_some() && at < input.len() {
+            at += 1;
+        }
+        if name.eq_ignore_ascii_case(b"http-equiv")
+            && value.trim_ascii().eq_ignore_ascii_case(b"refresh")
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// The `url=` value of a refresh `content`, mapped the way the worker maps a
+/// `Refresh:` header: the delay and the spacing belong to the origin and are
+/// copied through, and only the URL is re-expressed. `None` for a `content`
+/// this cannot read — no `url=`, trailing junk, whitespace inside the value —
+/// which leaves the attribute alone.
+fn refresh(value: &[u8], origin: &str, prefix: &str) -> Option<Vec<u8>> {
+    let mut at = value.iter().take_while(|b| is_ws(**b)).count();
+    let delay = at;
+    while at < value.len() && !matches!(value[at], b';' | b',') {
+        at += 1;
+    }
+    if at == delay {
+        return None;
+    }
+    while at < value.len() && is_ws(value[at]) {
+        at += 1;
+    }
+    if value.get(at) != Some(&b';') {
+        return None;
+    }
+    at += 1;
+    while at < value.len() && is_ws(value[at]) {
+        at += 1;
+    }
+    let word = at;
+    while at < value.len() && value[at].is_ascii_alphabetic() {
+        at += 1;
+    }
+    if !value[word..at].eq_ignore_ascii_case(b"url") {
+        return None;
+    }
+    while at < value.len() && is_ws(value[at]) {
+        at += 1;
+    }
+    if value.get(at) != Some(&b'=') {
+        return None;
+    }
+    at += 1;
+    while at < value.len() && is_ws(value[at]) {
+        at += 1;
+    }
+    let start = at;
+    let mut end = value.len();
+    while end > start && is_ws(value[end - 1]) {
+        end -= 1;
+    }
+    let (quote, token) = match &value[start..end] {
+        [q, inner @ .., last] if is_quote(*q) && q == last => (Some(*q), inner),
+        token => (None, token),
+    };
+    if token.is_empty() || token.iter().any(|b| is_ws(*b)) {
+        return None;
+    }
+    let mapped = url::map_bytes(token, origin, prefix)?;
+    let mut out = Vec::with_capacity(value.len() + mapped.len());
+    out.extend_from_slice(&value[..start]);
+    out.extend(quote);
+    out.extend_from_slice(&mapped);
+    out.extend(quote);
+    out.extend_from_slice(&value[end..]);
+    Some(out)
 }
 
 /// Each candidate is a URL followed by an optional descriptor; the leading

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The `url=` value of a `<meta http-equiv="refresh">` is mapped, which is the
+  navigation the harness used to lose: a refresh to `/next` now goes through
+  `/sw/` like an `href`, and the delay and quoting are copied through.
 - Map `data` (`<object>`), `imagesrcset` (`<link>`) and `xlink:href` (SVG
   `<image>` and `<use>`) as well, each candidate of `imagesrcset` on its own.
 - A `<style>`, `<script>`, `<textarea>` or `<title>` element now ends only at a
