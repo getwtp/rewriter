@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.1.1 — 2026-12-15
+
+A patch release. Nothing the pass already mapped changed meaning, and every
+failure is still a negative return, so a host that does not know the new codes
+keeps working; what is new is that a host can size its buffer instead of guessing
+and can tell a stale origin from a full one.
 
 - The `rwa_*` boundary reports why a call failed instead of `-1` for
   everything: `-1` a short `out`, `-2` a configuration the pass cannot use (a
@@ -25,6 +30,11 @@
 - An origin comparison ignores a port that is the scheme's default, so
   `http://example.com:80/a.png` against `http://example.com` is the same origin,
   as it is to the browser.
+- `rewriter.wasm` is 42,273 bytes, down from 51,754 for the `v0.1.0` release
+  asset. Reading attribute and `url()` values as bytes, and scanning for a real
+  end tag, cost less than the UTF-8 decoding they replaced. There is no size
+  budget — CI runs the artifact rather than weighing it — so this is recorded,
+  not judged.
 
 ## 0.1.0 — 2026-12-15
 
