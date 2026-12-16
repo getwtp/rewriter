@@ -203,6 +203,20 @@ fn a_null_output_is_a_bad_span() {
 }
 
 #[test]
+fn the_allocator_gives_a_span_and_no_span_for_nothing() {
+    unsafe {
+        assert!(rwa_alloc(0).is_null(), "an empty span has no pointer");
+        let span = rwa_alloc(8);
+        assert!(!span.is_null());
+        std::ptr::write_bytes(span, 0x5A, 8);
+        assert_eq!(std::slice::from_raw_parts(span, 8), &[0x5A; 8]);
+        rwa_dealloc(span, 8);
+        rwa_dealloc(std::ptr::null_mut(), 8);
+        rwa_dealloc(span, 0);
+    }
+}
+
+#[test]
 fn the_bound_is_enough_for_a_dense_css_body() {
     // The shape a fixed growth factor gets wrong: an origin of 54 characters
     // grows a `url(/)` from 6 bytes to 59, and no multiplier the caller picks

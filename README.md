@@ -6,6 +6,7 @@ Prefix mapping for a response body: the pass that keeps a page's URLs inside
 ```sh
 cd rewriter && cargo test && cargo clippy --all-targets && cargo fmt --check
 cd rewriter && cargo build --release --target wasm32-unknown-unknown   # rewriter.wasm
+cd rewriter && node tests/wasm-smoke.mjs       # calls the built wasm once
 ```
 
 ## Why it exists
