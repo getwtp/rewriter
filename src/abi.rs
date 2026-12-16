@@ -8,15 +8,40 @@
 //! let pre = rwa_alloc(p_len);        // "/sw/"
 //! let out = rwa_alloc(cap);          // room for the rewritten body
 //! let n = rwa_rewrite_html(inp, len, org, o_len, pre, p_len, out, cap);
-//! // n >= 0: read memory[out..out+n]; n < 0: pass the body through unchanged
+//! match n {
+//!     n if n >= 0 => read memory[out..out + n],
+//!     RWA_ERR_SHORT_OUTPUT => retry with a bigger `out`,
+//!     _ => pass the body through, and fix the caller,
+//! }
 //! ```
+//!
+//! Return values, all `isize`:
+//!
+//! | value | name | meaning |
+//! |---|---|---|
+//! | `>= 0` | — | bytes written to `out`: the mapped body. `0` for a body of no bytes |
+//! | `-1` | [`RWA_ERR_SHORT_OUTPUT`] | `out_cap` is short of the mapped body. Nothing was written; retry with at least [`rwa_bound`] |
+//! | `-2` | [`RWA_ERR_BAD_CONFIG`] | `origin` or `prefix` is not UTF-8, or `origin` is not an absolute `scheme://authority` URL |
+//! | `-3` | [`RWA_ERR_BAD_SPAN`] | `out` is null, or a span that needs reading is null |
+//!
+//! A body of no bytes returns `0` before the configuration is looked at: there
+//! is nothing to read and nothing to write, so there is nothing to be wrong.
 
 use std::alloc::{alloc, dealloc, Layout};
 
+use crate::url;
 use crate::Rewriter;
 
-/// Written when the output did not fit: the host passes the body through.
-const OVERFLOW: isize = -1;
+/// `out_cap` was smaller than the mapped body, and nothing was written.
+pub const RWA_ERR_SHORT_OUTPUT: isize = -1;
+
+/// `origin` or `prefix` is not UTF-8, or `origin` is not an absolute URL.
+/// Repeating the call cannot help: the caller's configuration is wrong.
+pub const RWA_ERR_BAD_CONFIG: isize = -2;
+
+/// A pointer the call needs is null. The caller passed a span it cannot read or
+/// a buffer it cannot write.
+pub const RWA_ERR_BAD_SPAN: isize = -3;
 
 #[no_mangle]
 pub extern "C" fn rwa_alloc(len: usize) -> *mut u8 {
@@ -90,12 +115,21 @@ unsafe fn run(
     out_cap: usize,
     css: bool,
 ) -> isize {
+    if input_len == 0 {
+        return 0;
+    }
+    if input.is_null() || out.is_null() {
+        return RWA_ERR_BAD_SPAN;
+    }
+    if (origin.is_null() && origin_len > 0) || (prefix.is_null() && prefix_len > 0) {
+        return RWA_ERR_BAD_SPAN;
+    }
     let body = slice(input, input_len);
     let (Some(origin), Some(prefix)) = (utf8(origin, origin_len), utf8(prefix, prefix_len)) else {
-        return OVERFLOW;
+        return RWA_ERR_BAD_CONFIG;
     };
-    if out.is_null() || out_cap == 0 {
-        return OVERFLOW;
+    if !url::is_absolute_url(origin) {
+        return RWA_ERR_BAD_CONFIG;
     }
     let rewriter = Rewriter::new(origin, prefix);
     let mapped = if css {
@@ -104,7 +138,7 @@ unsafe fn run(
         rewriter.rewrite_html(body)
     };
     if mapped.len() > out_cap {
-        return OVERFLOW;
+        return RWA_ERR_SHORT_OUTPUT;
     }
     std::ptr::copy_nonoverlapping(mapped.as_ptr(), out, mapped.len());
     mapped.len() as isize

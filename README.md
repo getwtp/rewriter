@@ -57,8 +57,23 @@ integers and pointers into linear memory, no Rust types crossing it.
 
 ```js
 const n = rwa_rewrite_html(input, len, origin, o_len, prefix, p_len, out, cap);
-// n >= 0: read `out..out+n`; n < 0: the caller passes the body through
+// n >= 0: read `out..out+n` (0 for a body of no bytes)
+// -1: `cap` was short, nothing written — retry with `rwa_bound(len, o_len, p_len)`
+// -2: the configuration is wrong (origin or prefix is not UTF-8, origin is not
+//     an absolute URL); passing the body through again will not help
+// -3: a pointer the call needs is null
 ```
+
+| code | name | meaning |
+|---|---|---|
+| `>= 0` | — | bytes written to `out`: the mapped body |
+| `-1` | `RWA_ERR_SHORT_OUTPUT` | `out_cap` is short of the mapped body; nothing was written. Retry with at least `rwa_bound` |
+| `-2` | `RWA_ERR_BAD_CONFIG` | `origin` or `prefix` is not UTF-8, or `origin` is not an absolute `scheme://authority` URL |
+| `-3` | `RWA_ERR_BAD_SPAN` | `out` is null, or a span that needs reading is null |
+
+A host that cannot tell a short buffer from a wrong origin never learns that it
+has stopped rewriting, so the two are separate codes: `-1` is worth a second
+call, `-2` and `-3` are the caller's bug.
 
 ## Rules
 
