@@ -23,10 +23,11 @@ the failure a reader can see and report.
 ## Commands
 
 ```sh
-cargo test                       # the grammar corpus, and the negatives
+cargo test                       # the grammar corpus, the boundary, and the negatives
 cargo clippy --all-targets       # must be clean; clippy::all is denied
 cargo fmt --check
 cargo build --release --target wasm32-unknown-unknown   # rewriter.wasm
+node tests/wasm-smoke.mjs        # the built wasm, called the way the worker calls it
 ```
 
 ## Rules

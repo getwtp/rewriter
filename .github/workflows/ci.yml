@@ -27,6 +27,8 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
       - run: cargo build --release --target wasm32-unknown-unknown
+      - name: Run the wasm the way the worker calls it
+        run: node tests/wasm-smoke.mjs target/wasm32-unknown-unknown/release/rewriter.wasm
 
   release:
     name: publish rewriter.wasm for the tag

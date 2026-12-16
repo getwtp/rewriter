@@ -47,6 +47,12 @@ pub fn map_bytes(value: &[u8], origin: &str, prefix: &str) -> Option<Vec<u8>> {
     Some(inside(prefix, origin, tail))
 }
 
+/// Whether `origin` is a URL this pass can compare values against: an absolute
+/// `scheme://authority` with a scheme a browser would write.
+pub fn is_absolute_url(origin: &str) -> bool {
+    split_url(origin.as_bytes()).is_some_and(|(_, authority, _)| !authority.is_empty())
+}
+
 /// `<prefix><origin><path>`, with a `%` in the path escaped once more because
 /// the worker decodes the prefix slice before it parses the URL.
 fn inside(prefix: &str, origin: &str, tail: &[u8]) -> Vec<u8> {
