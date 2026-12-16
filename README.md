@@ -56,9 +56,12 @@ page's. `http-equiv` may come before or after `content`.
 integers and pointers into linear memory, no Rust types crossing it.
 
 ```js
+// Enough room for any body of `len` bytes; a caller that guesses instead may be
+// refused, which is a failure it cannot tell from a broken configuration.
+const cap = rwa_bound(len, o_len, p_len);
 const n = rwa_rewrite_html(input, len, origin, o_len, prefix, p_len, out, cap);
 // n >= 0: read `out..out+n` (0 for a body of no bytes)
-// -1: `cap` was short, nothing written — retry with `rwa_bound(len, o_len, p_len)`
+// -1: `cap` was short, nothing written — retry with `rwa_bound`
 // -2: the configuration is wrong (origin or prefix is not UTF-8, origin is not
 //     an absolute URL); passing the body through again will not help
 // -3: a pointer the call needs is null
@@ -74,6 +77,14 @@ const n = rwa_rewrite_html(input, len, origin, o_len, prefix, p_len, out, cap);
 A host that cannot tell a short buffer from a wrong origin never learns that it
 has stopped rewriting, so the two are separate codes: `-1` is worth a second
 call, `-2` and `-3` are the caller's bug.
+
+`rwa_bound(input_len, origin_len, prefix_len)` is the capacity to allocate
+instead of guessing: the rewriter inserts the prefix and the origin into every
+mapped URL and escapes a `%` in its path, so a body grows by at most
+`input_len * (prefix_len + origin_len + 1) / 2`. A fixed multiplier cannot be
+right for every target — 9x is short of a body of `url(/)` against a 54-byte
+origin — and a refused call is silent in the worker, so the page just loads
+with its root-absolute URLs intact.
 
 ## Rules
 

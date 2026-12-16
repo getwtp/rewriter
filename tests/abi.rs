@@ -5,9 +5,10 @@
 //! cannot break page loads behind a green grammar suite.
 
 use rewriter::abi::{
-    rwa_alloc, rwa_dealloc, rwa_rewrite_css, rwa_rewrite_html, RWA_ERR_BAD_CONFIG,
+    rwa_alloc, rwa_bound, rwa_dealloc, rwa_rewrite_css, rwa_rewrite_html, RWA_ERR_BAD_CONFIG,
     RWA_ERR_BAD_SPAN, RWA_ERR_SHORT_OUTPUT,
 };
+use rewriter::Rewriter;
 
 const ORIGIN: &str = "http://127.0.0.1:8080";
 const PREFIX: &str = "/sw/";
@@ -199,4 +200,79 @@ fn a_null_output_is_a_bad_span() {
         );
         assert_eq!(n, RWA_ERR_BAD_SPAN);
     }
+}
+
+#[test]
+fn the_bound_is_enough_for_a_dense_css_body() {
+    // The shape a fixed growth factor gets wrong: an origin of 54 characters
+    // grows a `url(/)` from 6 bytes to 59, and no multiplier the caller picks
+    // for itself is right for every target. The worker used `len * 9 + 4096`.
+    let origin = format!("http://{}.test", "a".repeat(42));
+    assert_eq!(origin.len(), 54);
+    let body = "url(/)".repeat(23_333);
+    let guess = body.len() * 9 + 4096;
+    let answer = call(
+        true,
+        body.as_bytes(),
+        origin.as_bytes(),
+        PREFIX.as_bytes(),
+        guess,
+    );
+    assert_eq!(
+        answer.n, RWA_ERR_SHORT_OUTPUT,
+        "a 9x guess is short of a dense body"
+    );
+
+    let cap = rwa_bound(body.len(), origin.len(), PREFIX.len());
+    assert!(cap > guess);
+    let answer = call(
+        true,
+        body.as_bytes(),
+        origin.as_bytes(),
+        PREFIX.as_bytes(),
+        cap,
+    );
+    assert_eq!(
+        answer.mapped(),
+        String::from_utf8(Rewriter::new(&origin, PREFIX).rewrite_css(body.as_bytes()))
+            .expect("UTF-8")
+    );
+}
+
+#[test]
+fn the_bound_is_enough_for_the_densest_body_the_grammar_allows() {
+    // A srcset candidate is a whole mapped URL for two bytes of input — a `/`
+    // and the comma after it — which is the most a body can grow per byte.
+    let mut body = String::from("<img srcset=");
+    for _ in 0..1000 {
+        body.push_str("/,");
+    }
+    body.push_str("/>");
+    let cap = rwa_bound(body.len(), ORIGIN.len(), PREFIX.len());
+    let answer = call(
+        false,
+        body.as_bytes(),
+        ORIGIN.as_bytes(),
+        PREFIX.as_bytes(),
+        cap,
+    );
+    assert_eq!(
+        answer.mapped(),
+        String::from_utf8(Rewriter::new(ORIGIN, PREFIX).rewrite_html(body.as_bytes()))
+            .expect("UTF-8")
+    );
+}
+
+#[test]
+fn the_bound_covers_a_body_of_no_mapping() {
+    let body = "<p>nothing to map</p>\n";
+    let cap = rwa_bound(body.len(), ORIGIN.len(), PREFIX.len());
+    let answer = call(
+        false,
+        body.as_bytes(),
+        ORIGIN.as_bytes(),
+        PREFIX.as_bytes(),
+        cap,
+    );
+    assert_eq!(answer.mapped(), body);
 }

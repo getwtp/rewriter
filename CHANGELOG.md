@@ -8,6 +8,10 @@
   null pointer. A host with a stale origin buffer used to see the same `-1` as a
   host with a small buffer, and rewrite nothing from then on.
 - A body of no bytes returns `0` whatever the configuration is.
+- `rwa_bound(input_len, origin_len, prefix_len)` reports a capacity that is
+  always enough, so a host no longer has to guess a growth factor: the worker's
+  `len * 9 + 4096` is short for a dense CSS body against a long origin, and
+  being refused there leaves the page's URLs unmapped with nothing saying why.
 - The `url=` value of a `<meta http-equiv="refresh">` is mapped, which is the
   navigation the harness used to lose: a refresh to `/next` now goes through
   `/sw/` like an `href`, and the delay and quoting are copied through.

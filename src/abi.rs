@@ -6,7 +6,8 @@
 //! let inp = rwa_alloc(len);          // body bytes in here
 //! let org = rwa_alloc(o_len);        // "http://127.0.0.1:8080"
 //! let pre = rwa_alloc(p_len);        // "/sw/"
-//! let out = rwa_alloc(cap);          // room for the rewritten body
+//! let cap = rwa_bound(len, o_len, p_len);  // enough for any body of `len` bytes
+//! let out = rwa_alloc(cap);
 //! let n = rwa_rewrite_html(inp, len, org, o_len, pre, p_len, out, cap);
 //! match n {
 //!     n if n >= 0 => read memory[out..out + n],
@@ -61,6 +62,27 @@ pub unsafe extern "C" fn rwa_dealloc(ptr: *mut u8, len: usize) {
         return;
     }
     dealloc(ptr, Layout::from_size_align_unchecked(len, 1));
+}
+
+/// A capacity that is always enough for a body of `input_len` bytes mapped
+/// against an origin of `origin_len` bytes into a prefix of `prefix_len` bytes.
+///
+/// Only a mapped URL grows: it gains the prefix and the origin, and a `%` in its
+/// path is escaped once more, so a value of `v` bytes is written as at most
+/// `prefix_len + origin_len + 2v`. It also costs at least two bytes of input —
+/// one for the value itself, which is never shorter than `/`, and one for
+/// whatever separates it from the next — so the growth a body of `input_len`
+/// bytes can reach is `input_len * (prefix_len + origin_len + 1) / 2`, and that
+/// is the room this reports.
+///
+/// One capacity covers every body of that length, so a host can allocate once
+/// and never see [`RWA_ERR_SHORT_OUTPUT`]. Saturation rather than wrapping: a
+/// bound this module cannot size is one the host cannot allocate either.
+#[no_mangle]
+pub extern "C" fn rwa_bound(input_len: usize, origin_len: usize, prefix_len: usize) -> usize {
+    let growth = prefix_len.saturating_add(origin_len).saturating_add(1);
+    let room = input_len.saturating_mul(growth);
+    input_len.saturating_add(room / 2 + room % 2)
 }
 
 /// # Safety
