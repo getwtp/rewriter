@@ -141,7 +141,14 @@ impl Scanner<'_> {
     }
 
     fn markup(&mut self) {
-        if self.at(b"<!--") {
+        // `<!-->` and `<!--->` are complete (empty) comments to a browser: a
+        // parser that waits for `-->` swallows the rest of the document and maps
+        // nothing after it.
+        if self.at(b"<!-->") {
+            self.copy(5);
+        } else if self.at(b"<!--->") {
+            self.copy(6);
+        } else if self.at(b"<!--") {
             self.through(b"-->");
         } else if self.at(b"</") || self.at(b"<!") || self.input.get(self.pos + 1) == Some(&b'?') {
             self.copy_tag_end();
@@ -159,6 +166,12 @@ impl Scanner<'_> {
 
     fn at(&self, needle: &[u8]) -> bool {
         self.input[self.pos..].starts_with(needle)
+    }
+
+    fn copy(&mut self, len: usize) {
+        let end = (self.pos + len).min(self.input.len());
+        self.out.extend_from_slice(&self.input[self.pos..end]);
+        self.pos = end;
     }
 
     fn through(&mut self, needle: &[u8]) {

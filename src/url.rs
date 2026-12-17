@@ -70,21 +70,30 @@ pub fn is_absolute_url(origin: &str) -> bool {
     split_url(origin.as_bytes()).is_some_and(|(_, authority, _)| !authority.is_empty())
 }
 
-/// `<prefix><origin><path>`, with a `%` in the path escaped once more because
-/// the worker decodes the prefix slice before it parses the URL.
+/// `<prefix><origin><path>`, with the path's dot segments resolved first and a
+/// `%` in the path escaped once more because the worker decodes the prefix slice
+/// before it parses the URL.
+///
+/// A dot segment here is a segment the *browser* will collapse: `.`, `..`, and
+/// their percent-encoded spellings, which the URL parser reads as dots before it
+/// resolves. Left in the output, `/a/../../evil.example/x` becomes
+/// `<prefix><origin>/../evil.example/x`, and the browser collapses that inside the
+/// prefix to a URL naming another origin — the escape the worker's token then has
+/// to refuse. Resolving them here means the pass never emits one at all.
 fn inside(prefix: &str, origin: &str, tail: &[u8]) -> Vec<u8> {
     let cut = tail
         .iter()
         .position(|b| matches!(b, b'?' | b'#'))
         .unwrap_or(tail.len());
-    let (path, rest) = tail.split_at(cut);
+    let (raw, rest) = tail.split_at(cut);
+    let path = resolve_dots(raw);
     let mut out = Vec::with_capacity(prefix.len() + origin.len() + tail.len() + 1);
     out.extend_from_slice(prefix.as_bytes());
     out.extend_from_slice(origin.as_bytes());
     if !path.is_empty() && !path.starts_with(b"/") {
         out.push(b'/');
     }
-    for b in path {
+    for b in &path {
         if *b == b'%' {
             out.extend_from_slice(b"%25");
         } else {
@@ -93,6 +102,60 @@ fn inside(prefix: &str, origin: &str, tail: &[u8]) -> Vec<u8> {
     }
     out.extend_from_slice(rest);
     out
+}
+
+/// A path with its `.` and `..` segments applied, the way a URL parser does it:
+/// the result never climbs above its own root and never holds a dot segment.
+///
+/// `%2e` counts as a dot: the parser decodes it before resolving, so a segment
+/// spelled `%2e%2e` moves up exactly like `..`.
+fn resolve_dots(path: &[u8]) -> Vec<u8> {
+    let parts: Vec<&[u8]> = path.split(|b| *b == b'/').collect();
+    let mut kept: Vec<&[u8]> = Vec::with_capacity(parts.len());
+    let mut trailing = false;
+    for (at, segment) in parts.iter().enumerate() {
+        let last = at + 1 == parts.len();
+        match dots(segment) {
+            1 => trailing |= last,
+            2 => {
+                kept.pop();
+                trailing |= last;
+            }
+            _ => kept.push(segment),
+        }
+    }
+    let mut out = Vec::with_capacity(path.len());
+    for (at, segment) in kept.iter().enumerate() {
+        if at > 0 {
+            out.push(b'/');
+        }
+        out.extend_from_slice(segment);
+    }
+    if trailing && !out.ends_with(b"/") {
+        out.push(b'/');
+    }
+    out
+}
+
+/// `1` for `.`, `2` for `..`, `0` for anything else, with `%2e` read as a dot.
+fn dots(segment: &[u8]) -> u8 {
+    let mut at = 0;
+    let mut decoded = Vec::with_capacity(segment.len());
+    while at < segment.len() {
+        let rest = &segment[at..];
+        if rest.len() >= 3 && rest[0] == b'%' && rest[1] == b'2' && matches!(rest[2], b'e' | b'E') {
+            decoded.push(b'.');
+            at += 3;
+        } else {
+            decoded.push(segment[at]);
+            at += 1;
+        }
+    }
+    match decoded.as_slice() {
+        b"." => 1,
+        b".." => 2,
+        _ => 0,
+    }
 }
 
 /// The value without the whitespace a URL drops at its edges.

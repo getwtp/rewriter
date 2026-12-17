@@ -274,7 +274,19 @@ impl Html {
         match self.carry.get(1).copied() {
             None => false,
             Some(b'!') => {
-                if self.carry.starts_with(b"<!--") {
+                // `<!-->` and `<!--->` close immediately, the same as the
+                // buffered pass reads them: a scanner waiting for `-->` would
+                // drop every URL after one.
+                if self.carry.starts_with(b"<!-->") || self.carry.starts_with(b"<!--->") {
+                    let end = if self.carry.starts_with(b"<!--->") {
+                        6
+                    } else {
+                        5
+                    };
+                    out.extend_from_slice(&self.carry[..end]);
+                    self.carry.drain(..end);
+                    true
+                } else if self.carry.starts_with(b"<!--") {
                     match find(&self.carry[4..], b"-->") {
                         Some(at) => {
                             let end = at + 7;
