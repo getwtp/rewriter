@@ -264,3 +264,24 @@ fn a_body_of_no_bytes_produces_no_bytes() {
         assert_eq!(scanner.held(), 0);
     }
 }
+
+#[test]
+fn an_empty_comment_closes_in_the_stream_too() {
+    // `<!-->` and `<!--->` are complete comments. A scanner that waits for `-->`
+    // copies the rest of the document through as comment text — the URLs after
+    // it are still there, and none of them is mapped.
+    let body = br#"<!--><img src="/after.png"><!---><img src="/also.png">"#;
+    let want = buffered(Kind::Html, body);
+    for pattern in [&[1usize][..], &[2, 1], &[7, 3], &[64]] {
+        let (out, held, skipped) = streamed(Kind::Html, body, pattern);
+        assert_eq!(
+            out, want,
+            "chunks {pattern:?} disagreed with the buffered pass"
+        );
+        assert_eq!(skipped, 0, "chunks {pattern:?} skipped bytes");
+        assert!(held <= CARRY_MAX);
+    }
+    let text = String::from_utf8(want).expect("rewritten HTML stays UTF-8");
+    assert!(text.contains(&format!("{INSIDE}/after.png")), "{text}");
+    assert!(text.contains(&format!("{INSIDE}/also.png")), "{text}");
+}
