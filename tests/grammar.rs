@@ -779,3 +779,20 @@ fn a_request_built_by_a_fetched_script_is_mapped() {
         )
     );
 }
+
+#[test]
+fn a_bare_slash_is_a_separator_not_a_url() {
+    // `head + "/" + tail` is how a program joins two parts. Mapping that slash
+    // into the prefix would turn a concatenation into a sentence, and it cost a
+    // corpus case its answer when it did.
+    assert_eq!(
+        js(r#"const both = a + "/" + b;"#),
+        r#"const both = a + "/" + b;"#
+    );
+    assert_eq!(json(r#"{"sep":"/"}"#), r#"{"sep":"/"}"#);
+    // A path with anything after the slash is still a URL.
+    assert_eq!(
+        js(r#"fetch("/api");"#),
+        format!(r#"fetch("{INSIDE}/api");"#)
+    );
+}
