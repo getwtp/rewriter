@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.2.1 — 2026-12-17
+
+A patch release for two ways a page could steer the pass from its own body. Both
+are about what a browser makes of the output rather than which grammar it was
+written in, and both are shapes a page can arrange: a dot-segment path that
+climbs out of the response's origin, and an empty comment that swallows the rest
+of the document.
+
+- **A page could move the rewriting pass to another origin with a dot-segment
+  path.** `/a/../../evil.example/x` resolves to the response's own origin as a
+  string, but the pass emitted it after the prefix as written, and a browser
+  collapsing the dot segments reads `evil.example` as the authority — a URL the
+  pass itself produced, pointing off-origin. `.` and `..` (including the `%2e`
+  spellings the parser decodes) are now resolved before the prefix is applied, so
+  `/a/../../evil.example/x` is emitted as `/sw/http://host/evil.example/x` and no
+  output holds a segment a browser would collapse.
+  `a_path_that_climbs_is_resolved_inside_the_origin` reproduces the escape,
+  `every_rewritten_url_keeps_the_response_origin` holds every emitted URL over
+  HTML, CSS, JS and JSON bodies to that invariant, and `resolve_dots` in
+  `src/url.rs` is the fix.
+- **A page could truncate the rewritten output with an empty comment.** `<!-->`
+  and `<!--->` are complete comments to a browser, but both passes waited for
+  `-->` and copied everything after them through as comment text, so a page that
+  opened a comment that way had every later URL left unmapped.
+  `an_empty_comment_closes_and_what_follows_is_mapped` reproduces the truncation,
+  `an_empty_comment_closes_in_the_stream_too` holds the streaming scanner to the
+  buffered pass at every chunk boundary, and the fix reads the empty forms in
+  `src/html.rs` and `src/stream.rs`.
+- No ABI change: the `rwa_*` calls, their return codes and the 17 exports are
+  those of 0.2.0.
+- `rewriter.wasm` is 79,100 bytes as built on DESKTOP-OKF8SI2 with rustc 1.100.1,
+  against 75,605 for a `v0.2.0` build on the same machine and 75,607 for the
+  `v0.2.0` release asset; recorded, not judged — there is no size budget.
+
 ## 0.2.0 — 2026-12-17
 
 The release where the pass reads the rest of a page, and stops needing the whole
