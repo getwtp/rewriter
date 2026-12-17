@@ -27,15 +27,22 @@
 //!   rewriting it would change nothing.
 //! - Anything on another origin is left alone, so traffic that was going direct
 //!   keeps going direct.
-//! - `<script>` bodies are copied verbatim. Strings in JavaScript are the JS
-//!   pass's problem, and this crate does not guess at them.
+//! - A JavaScript string literal whose whole value is a URL, a JSON string
+//!   value whose whole value is a URL, and a `<script>` body whose `type` says
+//!   it is either. Nothing is evaluated: a URL assembled at run time stays as
+//!   the page wrote it.
+//! - A body that arrives in chunks: [`stream`] is the same passes, run with a
+//!   bounded carry instead of a whole body in memory.
 
 #![deny(clippy::all)]
 
 pub mod abi;
+pub mod stream;
 
 mod css;
 mod html;
+mod js;
+mod json;
 mod scan;
 mod url;
 
@@ -61,5 +68,15 @@ impl<'a> Rewriter<'a> {
     /// A CSS document: `url()` values only.
     pub fn rewrite_css(&self, input: &[u8]) -> Vec<u8> {
         css::rewrite(input, self.origin, self.prefix)
+    }
+
+    /// A JavaScript document: string literals whose whole value is a URL.
+    pub fn rewrite_js(&self, input: &[u8]) -> Vec<u8> {
+        js::rewrite(input, self.origin, self.prefix)
+    }
+
+    /// A JSON document: string values whose whole value is a URL.
+    pub fn rewrite_json(&self, input: &[u8]) -> Vec<u8> {
+        json::rewrite(input, self.origin, self.prefix)
     }
 }
