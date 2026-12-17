@@ -16,6 +16,11 @@ back byte for byte.
   (`module` and the JavaScript MIME types to the JS pass, `application/json`,
   `application/ld+json`, `importmap` and `speculationrules` to JSON, anything
   else copied through).
+- A literal that is exactly `"/"` is not mapped in a JS or JSON body. A program
+  that joins parts holds that slash as a string, and mapping it turned
+  `a + "/" + b` into a sentence: the corpus's `range-resume` and
+  `post-multipart` cases caught it on two engines. An attribute's `href="/"` is
+  still the root and is still mapped, because there it is a URL.
 - **A JSON string pass.** `{"url":"/api"}` becomes `{"url":"/sw/http://host/api"}`.
   An escaped string is left alone, because its bytes are not its value; a
   response of `application/json` and a JSON `<script>` both go through it.
@@ -30,8 +35,9 @@ back byte for byte.
   `rwa_stream_*` calls, with `-4` a stale handle, `-5` no free stream slot and
   `-6` output over the pending bound. The buffered calls and their return codes
   are unchanged.
-- `rewriter.wasm` is 75,557 bytes, up from 42,273 for `v0.1.1`: three more
-  grammars and a streaming driver. There is no size budget — CI runs the
+- `rewriter.wasm` is 75,607 bytes as built on capy-hollis-vm, up from 42,273 for
+  `v0.1.1`: three more grammars and a streaming driver, and a rebuild can differ
+  by a few bytes. There is no size budget — CI runs the
   artifact rather than weighing it — so this is recorded, not judged.
 
 ## 0.1.1 — 2026-12-15

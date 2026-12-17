@@ -54,6 +54,13 @@ pub fn map_value(value: &[u8], origin: &str, prefix: &str) -> Option<Vec<u8>> {
     if trim(value).len() != value.len() {
         return None;
     }
+    // A bare `/` is a separator far more often than it is a URL: a program that
+    // joins paths holds it as a string, and `a + "/" + b` would be corrupted by
+    // a prefix. An attribute's `href="/"` is still the root and is mapped by
+    // the markup pass; this stricter rule is for literals in code and data.
+    if value == b"/" {
+        return None;
+    }
     map_bytes(value, origin, prefix)
 }
 
