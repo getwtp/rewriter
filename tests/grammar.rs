@@ -796,3 +796,102 @@ fn a_bare_slash_is_a_separator_not_a_url() {
         format!(r#"fetch("{INSIDE}/api");"#)
     );
 }
+
+#[test]
+fn a_path_that_climbs_is_resolved_inside_the_origin() {
+    // `/a/../../evil.example/x` names another origin once a browser collapses
+    // it. Resolved here, it is `/evil.example/x` on the response's own origin,
+    // and the output holds no segment a browser would collapse.
+    assert_eq!(
+        html(r#"<img src="/a/../../evil.example/x">"#),
+        r#"<img src="/sw/http://127.0.0.1:8080/evil.example/x">"#
+    );
+    assert_eq!(
+        html(r#"<img src="/%2e%2e/%2e%2e/evil.example/x">"#),
+        r#"<img src="/sw/http://127.0.0.1:8080/evil.example/x">"#
+    );
+    // Above the root is the root, as in the URL parser.
+    assert_eq!(
+        html(r#"<img src="/../../../x.png">"#),
+        r#"<img src="/sw/http://127.0.0.1:8080/x.png">"#
+    );
+    // The query is not a path and keeps its dots.
+    assert_eq!(
+        html(r#"<img src="/a/../b.png?q=/../y">"#),
+        r#"<img src="/sw/http://127.0.0.1:8080/b.png?q=/../y">"#
+    );
+    // A name that merely contains dots is a name.
+    assert_eq!(
+        html(r#"<img src="/v1.2/..a/x.png">"#),
+        r#"<img src="/sw/http://127.0.0.1:8080/v1.2/..a/x.png">"#
+    );
+}
+
+/// Removes dot segments the way a URL parser does, over a path.
+fn collapsed(path: &str) -> String {
+    let mut kept: Vec<&str> = Vec::new();
+    for (at, segment) in path.split('/').enumerate() {
+        let decoded = segment.replace("%2e", ".").replace("%2E", ".");
+        if decoded == "." {
+            continue;
+        }
+        if decoded == ".." {
+            kept.pop();
+            continue;
+        }
+        if at == 0 || !segment.is_empty() || !kept.is_empty() {
+            kept.push(segment);
+        }
+    }
+    kept.join("/")
+}
+
+#[test]
+fn every_rewritten_url_keeps_the_response_origin() {
+    // The second layer: whatever a body asks for, the URL this pass emits
+    // resolves — against the document it is served in — to the same target
+    // origin. Checked by collapsing each emitted URL as a browser would: the
+    // collapse must be a no-op, and what is left must still start with the
+    // prefix and the target origin.
+    let bodies = [
+        r#"<a href="/a/../../evil.example/x">"#,
+        r#"<a href="/%2e%2e%2fevil.example/x">"#,
+        r#"<a href="/..%2f..%2fevil.example/x">"#,
+        r#"<a href="//127.0.0.1:8080/./a/../b">"#,
+        r#"<style>a{background:url(/a/../../evil.example/x)}</style>"#,
+        r#"<script>fetch("/../../../evil.example/x")</script>"#,
+        r#"<script>{"u":"/..\\/../evil.example/x"}</script>"#,
+    ];
+    for body in bodies {
+        let out = html(body);
+        for url in out.split('"').filter(|part| part.starts_with(PREFIX)) {
+            let own = collapsed(url);
+            assert_eq!(
+                own, url,
+                "a rewritten URL still holds a segment a browser would collapse: {url}"
+            );
+            assert!(
+                url.starts_with(INSIDE),
+                "a rewritten URL left the response origin: {url} in {out}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_empty_comment_closes_and_what_follows_is_mapped() {
+    // `<!-->` and `<!--->` are complete comments: a parser that waits for `-->`
+    // treats the rest of the document as comment text and maps nothing after it.
+    assert_eq!(
+        html(r#"<!--><img src="/after.png">"#),
+        r#"<!--><img src="/sw/http://127.0.0.1:8080/after.png">"#
+    );
+    assert_eq!(
+        html(r#"<!---><img src="/after.png">"#),
+        r#"<!---><img src="/sw/http://127.0.0.1:8080/after.png">"#
+    );
+    // And a comment that is not empty still ends where it always did.
+    let body = r#"<!-- <img src="/x.png"> --><img src="/y.png">"#;
+    let expect = r#"<!-- <img src="/x.png"> --><img src="/sw/http://127.0.0.1:8080/y.png">"#;
+    assert_eq!(html(body), expect);
+}
