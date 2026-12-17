@@ -30,7 +30,7 @@ back byte for byte.
   `rwa_stream_*` calls, with `-4` a stale handle, `-5` no free stream slot and
   `-6` output over the pending bound. The buffered calls and their return codes
   are unchanged.
-- `rewriter.wasm` is 75,555 bytes, up from 42,273 for `v0.1.1`: three more
+- `rewriter.wasm` is 75,557 bytes, up from 42,273 for `v0.1.1`: three more
   grammars and a streaming driver. There is no size budget — CI runs the
   artifact rather than weighing it — so this is recorded, not judged.
 
