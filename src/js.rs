@@ -41,7 +41,9 @@ enum Mode {
     /// A literal longer than `limit`: copied through, not mapped.
     StringSkip(u8),
     TemplateSkip,
-    Regex { class: bool },
+    Regex {
+        class: bool,
+    },
 }
 
 pub struct Scanner {

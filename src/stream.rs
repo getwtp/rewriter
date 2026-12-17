@@ -21,8 +21,8 @@
 
 use crate::css;
 use crate::html::{self, ScriptType};
-use crate::json::Scanner as JsonScanner;
 use crate::js::Scanner as JsScanner;
+use crate::json::Scanner as JsonScanner;
 use crate::scan::{find, find_end_tag, starts_ci};
 
 /// The most a stream holds for one construct. A body of any size passes
