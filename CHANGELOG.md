@@ -20,14 +20,23 @@ of the document.
   `every_rewritten_url_keeps_the_response_origin` holds every emitted URL over
   HTML, CSS, JS and JSON bodies to that invariant, and `resolve_dots` in
   `src/url.rs` is the fix.
-- **A page could truncate the rewritten output with an empty comment.** `<!-->`
-  and `<!--->` are complete comments to a browser, but both passes waited for
-  `-->` and copied everything after them through as comment text, so a page that
-  opened a comment that way had every later URL left unmapped.
-  `an_empty_comment_closes_and_what_follows_is_mapped` reproduces the truncation,
-  `an_empty_comment_closes_in_the_stream_too` holds the streaming scanner to the
-  buffered pass at every chunk boundary, and the fix reads the empty forms in
-  `src/html.rs` and `src/stream.rs`.
+- **A page could truncate a streamed body with an empty comment.** `<!-->` and
+  `<!--->` are complete comments to a browser, but the streaming scanner waited
+  for `-->` and copied everything after them through as comment text, so on a
+  body that arrived in chunks a page that opened a comment that way had every
+  later URL left unmapped. **The buffered pass was already right at `v0.2.0`**:
+  it searched for `-->` from the `<` of the opener, and an empty comment's `-->`
+  is inside the opener itself, so it closed there whether or not anyone meant it
+  to. The fix names the two empty forms in `src/html.rs` instead of leaving the
+  buffered pass to the overlap, and reads them in `src/stream.rs`, which is the
+  half that was wrong.
+  `an_empty_comment_closes_in_the_stream_too` reproduces the truncation — red at
+  `v0.2.0` at 1, 2, 3, 7 and 64-byte chunks, green at all five now —
+  `an_empty_comment_closes_and_what_follows_is_mapped` holds the buffered pass,
+  which passed at `v0.2.0` and has to keep passing, and
+  `what_follows_an_empty_comment_stays_on_the_response_origin` resolves the URL
+  after the comment instead of comparing bytes, so a pass that reads the comment
+  but leaves what follows it off-origin cannot pass.
 - No ABI change: the `rwa_*` calls, their return codes and the 17 exports are
   those of 0.2.0.
 - `rewriter.wasm` is 79,100 bytes as built on DESKTOP-OKF8SI2 with rustc 1.100.1,
