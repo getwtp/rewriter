@@ -895,3 +895,51 @@ fn an_empty_comment_closes_and_what_follows_is_mapped() {
     let expect = r#"<!-- <img src="/x.png"> --><img src="/sw/http://127.0.0.1:8080/y.png">"#;
     assert_eq!(html(body), expect);
 }
+
+/// Every `<prefix>` reference in a document, up to the byte that ends it.
+fn emitted_urls(out: &str) -> Vec<&str> {
+    let mut urls = Vec::new();
+    let mut rest = out;
+    while let Some(at) = rest.find(PREFIX) {
+        let tail = &rest[at..];
+        let end = tail.find(['"', ')', '\'', ' ']).unwrap_or(tail.len());
+        urls.push(&tail[..end]);
+        rest = &tail[end..];
+    }
+    urls
+}
+
+#[test]
+fn what_follows_an_empty_comment_stays_on_the_response_origin() {
+    // The buffered pass read `<!-->` and `<!--->` correctly at v0.2.0, but by
+    // accident: `through("-->")` searched from the `<` of the opener, and an
+    // empty comment's `-->` is inside the opener itself. A refactor that
+    // searched from after the `<!--` would swallow the rest of the document —
+    // `an_empty_comment_closes_and_what_follows_is_mapped` catches that — and
+    // this one holds the property even when that literal is updated to match:
+    // what follows the comment still resolves onto the target origin.
+    for body in [
+        r#"<!--><a href="/after.html">x</a>"#,
+        r#"<!---><a href="/after.html">x</a>"#,
+        r#"<!--><a href="/a/../../evil.example/x">x</a>"#,
+        r#"<!---><style>a{background:url(/a/../../evil.example/x)}</style>"#,
+    ] {
+        let out = html(body);
+        let urls = emitted_urls(&out);
+        assert!(
+            !urls.is_empty(),
+            "nothing after the comment was mapped: {out}"
+        );
+        for url in urls {
+            assert_eq!(
+                collapsed(url),
+                url,
+                "a browser would collapse {url} in {out}"
+            );
+            assert!(
+                url.starts_with(INSIDE),
+                "{url} left the response origin in {out}"
+            );
+        }
+    }
+}
