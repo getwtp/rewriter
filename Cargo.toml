@@ -1,6 +1,6 @@
 [package]
 name = "rewriter"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 description = "Prefix mapping for URL-bearing HTML, CSS, JavaScript and JSON, buffered or streaming"
 license = "AGPL-3.0-only"
