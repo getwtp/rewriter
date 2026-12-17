@@ -6,6 +6,8 @@
 //! attribute order all fall through as bytes.
 
 use crate::css;
+use crate::js;
+use crate::json;
 use crate::scan::{find, find_end_tag, is_ws};
 use crate::url;
 
@@ -23,8 +25,72 @@ const URL_ATTRS: [&[u8]; 7] = [
 /// Attributes whose value is a srcset: a list of URLs, each with a descriptor.
 const SRC_SET_ATTRS: [&[u8]; 2] = [b"srcset", b"imagesrcset"];
 
-/// Elements whose content is not markup. Only `style` is rewritten inside.
-const RAW_TEXT: [&[u8]; 4] = [b"script", b"style", b"textarea", b"title"];
+/// Elements whose content is not markup. `style` is CSS, `script` is
+/// JavaScript or JSON depending on its `type`, and the rest is text.
+pub(crate) const RAW_TEXT: [&[u8]; 4] = [b"script", b"style", b"textarea", b"title"];
+
+/// What a `<script>` body is. A browser runs the first, hands the second to
+/// whoever reads it as data, and does nothing with the third.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum ScriptType {
+    Js,
+    Json,
+    Opaque,
+}
+
+impl ScriptType {
+    /// The element's `type`, read the way the HTML spec splits it: absent or a
+    /// JavaScript MIME type is JavaScript, `module` is a module, a data type is
+    /// data, and anything else is not executed.
+    pub(crate) fn of(value: &[u8]) -> Self {
+        let value = value.trim_ascii();
+        if value.is_empty() {
+            return Self::Js;
+        }
+        let lower = value.to_ascii_lowercase();
+        match lower.as_slice() {
+            b"module"
+            | b"text/javascript"
+            | b"application/javascript"
+            | b"application/x-javascript"
+            | b"text/ecmascript"
+            | b"application/ecmascript"
+            | b"text/jscript"
+            | b"text/livescript" => Self::Js,
+            b"application/json" | b"application/ld+json" | b"importmap" | b"speculationrules" => {
+                Self::Json
+            }
+            _ => Self::Opaque,
+        }
+    }
+}
+
+/// What a complete `<script …>` tag span says its body is. `None` when the span
+/// is not a script tag at all.
+pub(crate) fn script_type(tag: &[u8]) -> Option<ScriptType> {
+    if !tag.starts_with(b"<") {
+        return None;
+    }
+    let mut at = 1;
+    let start = at;
+    while at < tag.len() && is_name(tag[at]) {
+        at += 1;
+    }
+    if !tag[start..at].eq_ignore_ascii_case(b"script") {
+        return None;
+    }
+    let mut kind = None;
+    while let Some((name, value, next)) = attribute_at(tag, at) {
+        at = next;
+        if name.eq_ignore_ascii_case(b"type") {
+            kind = Some(ScriptType::of(value));
+        }
+        if at >= tag.len() {
+            break;
+        }
+    }
+    Some(kind.unwrap_or(ScriptType::Js))
+}
 
 pub fn rewrite(input: &[u8], origin: &str, prefix: &str) -> Vec<u8> {
     let mut scanner = Scanner {
@@ -34,6 +100,8 @@ pub fn rewrite(input: &[u8], origin: &str, prefix: &str) -> Vec<u8> {
         origin,
         prefix,
         refresh: false,
+        script: false,
+        script_type: ScriptType::Js,
     };
     scanner.run();
     scanner.out
@@ -48,6 +116,9 @@ struct Scanner<'a> {
     /// The tag being scanned is a `meta` that declares a refresh, so its
     /// `content` is a navigation rather than text.
     refresh: bool,
+    /// The tag being scanned is a `script`, and the `type` its body declares.
+    script: bool,
+    script_type: ScriptType,
 }
 
 impl Scanner<'_> {
@@ -118,11 +189,14 @@ impl Scanner<'_> {
         let name = self.input[start..self.pos].to_ascii_lowercase();
         self.out.extend_from_slice(&self.input[start..self.pos]);
         self.refresh = is(&name, b"meta") && declares_refresh(self.input, self.pos);
+        self.script = is(&name, b"script");
+        self.script_type = ScriptType::Js;
         self.attributes();
         self.refresh = false;
         if RAW_TEXT.contains(&name.as_slice()) {
             self.raw(&name);
         }
+        self.script = false;
     }
 
     fn attributes(&mut self) {
@@ -208,6 +282,9 @@ impl Scanner<'_> {
             self.out.extend_from_slice(&out);
             return;
         }
+        if self.script && is(name, b"type") {
+            self.script_type = ScriptType::of(value);
+        }
         if is(name, b"content") && self.refresh {
             if let Some(out) = refresh(value, self.origin, self.prefix) {
                 self.out.extend_from_slice(&out);
@@ -228,64 +305,87 @@ impl Scanner<'_> {
         let end = find_end_tag(&self.input[self.pos..], name)
             .map(|i| self.pos + i)
             .unwrap_or(self.input.len());
-        if is(name, b"style") {
-            let out = css::rewrite(&self.input[self.pos..end], self.origin, self.prefix);
-            self.out.extend_from_slice(&out);
-        } else {
-            self.out.extend_from_slice(&self.input[self.pos..end]);
+        let body = &self.input[self.pos..end];
+        match name {
+            b"style" => {
+                let out = css::rewrite(body, self.origin, self.prefix);
+                self.out.extend_from_slice(&out);
+            }
+            b"script" => match self.script_type {
+                ScriptType::Js => {
+                    let out = js::rewrite(body, self.origin, self.prefix);
+                    self.out.extend_from_slice(&out);
+                }
+                ScriptType::Json => {
+                    let out = json::rewrite(body, self.origin, self.prefix);
+                    self.out.extend_from_slice(&out);
+                }
+                ScriptType::Opaque => self.out.extend_from_slice(body),
+            },
+            _ => self.out.extend_from_slice(body),
         }
         self.pos = end;
     }
 }
 
-/// Whether a `meta` element whose attributes start at `at` declares
-/// `http-equiv="refresh"`. Read before the attributes are emitted, because
-/// `http-equiv` comes after `content` as often as before it.
-fn declares_refresh(input: &[u8], mut at: usize) -> bool {
-    while let Some(&b) = input.get(at) {
+/// One attribute of a tag whose name ends at `at`: its lower-cased name, its
+/// value, and where the next attribute starts. `None` at the end of the tag.
+fn attribute_at(tag: &[u8], mut at: usize) -> Option<(&[u8], &[u8], usize)> {
+    while let Some(&b) = tag.get(at) {
         if b == b'>' {
-            return false;
+            return None;
         }
         if is_ws(b) || b == b'/' {
             at += 1;
             continue;
         }
         let start = at;
-        while at < input.len() && !is_ws(input[at]) && !matches!(input[at], b'=' | b'>' | b'/') {
+        while at < tag.len() && !is_ws(tag[at]) && !matches!(tag[at], b'=' | b'>' | b'/') {
             at += 1;
         }
-        let name = &input[start..at];
-        while at < input.len() && is_ws(input[at]) {
+        let name = &tag[start..at];
+        while at < tag.len() && is_ws(tag[at]) {
             at += 1;
         }
-        if input.get(at) != Some(&b'=') {
-            continue;
+        if tag.get(at) != Some(&b'=') {
+            return Some((name, &[], at));
         }
         at += 1;
-        while at < input.len() && is_ws(input[at]) {
+        while at < tag.len() && is_ws(tag[at]) {
             at += 1;
         }
-        let quote = input.get(at).copied().filter(|b| is_quote(*b));
+        let quote = tag.get(at).copied().filter(|b| is_quote(*b));
         if quote.is_some() {
             at += 1;
         }
         let start = at;
         match quote {
             Some(q) => {
-                while at < input.len() && input[at] != q {
+                while at < tag.len() && tag[at] != q {
                     at += 1;
                 }
             }
             None => {
-                while at < input.len() && !is_ws(input[at]) && input[at] != b'>' {
+                while at < tag.len() && !is_ws(tag[at]) && tag[at] != b'>' {
                     at += 1;
                 }
             }
         }
-        let value = &input[start..at];
-        if quote.is_some() && at < input.len() {
+        let value = &tag[start..at];
+        if quote.is_some() && at < tag.len() {
             at += 1;
         }
+        return Some((name, value, at));
+    }
+    None
+}
+
+/// Whether a `meta` element whose attributes start at `at` declares
+/// `http-equiv="refresh"`. Read before the attributes are emitted, because
+/// `http-equiv` comes after `content` as often as before it.
+fn declares_refresh(input: &[u8], mut at: usize) -> bool {
+    while let Some((name, value, next)) = attribute_at(input, at) {
+        at = next;
         if name.eq_ignore_ascii_case(b"http-equiv")
             && value.trim_ascii().eq_ignore_ascii_case(b"refresh")
         {

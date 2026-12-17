@@ -9,6 +9,16 @@ use rewriter::Rewriter;
 const ORIGIN: &str = "http://127.0.0.1:8080";
 const PREFIX: &str = "/sw/";
 
+fn js(input: &str) -> String {
+    let out = Rewriter::new(ORIGIN, PREFIX).rewrite_js(input.as_bytes());
+    String::from_utf8(out).expect("rewritten JavaScript stays UTF-8")
+}
+
+fn json(input: &str) -> String {
+    let out = Rewriter::new(ORIGIN, PREFIX).rewrite_json(input.as_bytes());
+    String::from_utf8(out).expect("rewritten JSON stays UTF-8")
+}
+
 fn html(input: &str) -> String {
     let out = Rewriter::new(ORIGIN, PREFIX).rewrite_html(input.as_bytes());
     String::from_utf8(out).expect("rewritten HTML stays UTF-8")
@@ -419,9 +429,34 @@ fn every_srcset_candidate_is_mapped_on_its_own() {
 }
 
 #[test]
-fn a_script_body_is_not_touched() {
-    let body = r#"<script>var url = "/api"; var img = "<img src=/x>";</script>"#;
+fn a_script_body_is_mapped_only_where_a_string_is_a_url() {
+    // A script is a JS body inside an HTML body: the attribute pass hands it to
+    // the JS pass, which maps a string whose whole value is a URL and nothing
+    // else. The markup inside a string is not markup and stays text.
+    let body = r#"<script>var url = "/api"; var img = "<img src=/x>"; var cdn = "https://cdn.other.test/x";</script>"#;
+    assert_eq!(
+        html(body),
+        format!(
+            r#"<script>var url = "{INSIDE}/api"; var img = "<img src=/x>"; var cdn = "https://cdn.other.test/x";</script>"#
+        )
+    );
+}
+
+#[test]
+fn a_script_that_is_not_javascript_is_not_read() {
+    // `type` says what the body is. A template or a data block is not a
+    // program, and a pass that ran the JS grammar over one would be guessing.
+    let body = r#"<script type="text/template">var url = "/api";</script>"#;
     assert_eq!(html(body), body);
+}
+
+#[test]
+fn a_json_script_body_is_read_as_json() {
+    let body = r#"<script type="application/ld+json">{"url":"/a"}</script>"#;
+    assert_eq!(
+        html(body),
+        format!(r#"<script type="application/ld+json">{{"url":"{INSIDE}/a"}}</script>"#)
+    );
 }
 
 #[test]
@@ -573,4 +608,174 @@ fn the_mapping_decodes_back_to_the_same_target() {
             "{value}"
         );
     }
+}
+
+// --- the JavaScript and JSON passes -----------------------------------------
+//
+// A URL built in JavaScript is the class the live tier loses pages to: the
+// markup pass never looked inside a script, so `/api` resolved against the
+// harness and the request left the prefix. These cases are the pass's contract,
+// and every negative is as load-bearing as the positive.
+
+#[test]
+fn a_javascript_string_that_is_a_url_is_mapped() {
+    assert_eq!(
+        js(r#"fetch("/api/items").then((r) => r.json());"#),
+        format!(r#"fetch("{INSIDE}/api/items").then((r) => r.json());"#)
+    );
+    // A single-quoted literal is the same literal.
+    assert_eq!(
+        js(r#"const u = '/api';"#),
+        format!(r#"const u = '{INSIDE}/api';"#)
+    );
+    // A plain template literal too: no interpolation means the value is fixed.
+    assert_eq!(
+        js("const u = `/api`;"),
+        format!("const u = `{INSIDE}/api`;")
+    );
+}
+
+#[test]
+fn a_javascript_string_that_is_not_a_url_is_left_alone() {
+    // Relative: it already resolves inside the prefix.
+    assert_eq!(js(r#"fetch("api")"#), r#"fetch("api")"#);
+    // Another origin: that traffic was going direct.
+    assert_eq!(
+        js(r#"fetch("https://cdn.other.test/x.js")"#),
+        r#"fetch("https://cdn.other.test/x.js")"#
+    );
+    // Not a network URL at all.
+    for value in [
+        r#""mailto:a@b""#,
+        r#""data:text/plain,x""#,
+        r#""javascript:void 0""#,
+        r##""#/top""##,
+    ] {
+        let input = format!("const u = {value};");
+        assert_eq!(js(&input), input);
+    }
+    // Whitespace means the value is not the URL, and mapping would change it.
+    assert_eq!(js(r#"const u = " /api ";"#), r#"const u = " /api ";"#);
+}
+
+#[test]
+fn a_javascript_string_with_an_escape_is_not_rewritten() {
+    // `"\/api"` is `/api` to the engine. The bytes are not the value, and
+    // rewriting them would be guessing at it.
+    for input in [r#"const u = "\/api";"#, r#"const u = "\u002fapi";"#] {
+        assert_eq!(js(input), input);
+    }
+}
+
+#[test]
+fn a_template_with_an_interpolation_is_not_rewritten() {
+    let input = "const u = `/api/${id}`;";
+    assert_eq!(js(input), input);
+    let input = "const u = `${base}/api`;";
+    assert_eq!(js(input), input);
+}
+
+#[test]
+fn a_url_in_a_comment_is_not_a_string() {
+    let input = "// const u = \"/api\";\nconst v = \"/x\";\n/* \"/y\" */ const w = \"/z\";";
+    assert_eq!(
+        js(input),
+        format!(
+            "// const u = \"/api\";\nconst v = \"{INSIDE}/x\";\n/* \"/y\" */ const w = \"{INSIDE}/z\";"
+        )
+    );
+}
+
+#[test]
+fn a_quote_inside_a_regex_is_not_a_string() {
+    // A regex literal is not a string; a quote inside it opens nothing.
+    let input = r#"const re = /["']/; const u = "/api";"#;
+    assert_eq!(
+        js(input),
+        format!(r#"const re = /["']/; const u = "{INSIDE}/api";"#)
+    );
+    // A `/` inside a character class does not end the regex.
+    let input = r#"const re = /[/]/; fetch("/api");"#;
+    assert_eq!(
+        js(input),
+        format!(r#"const re = /[/]/; fetch("{INSIDE}/api");"#)
+    );
+}
+
+#[test]
+fn a_division_is_not_a_regex() {
+    // After a value a `/` divides, and the string after it is still a string.
+    let input = r#"const half = total / 2; const u = "/api";"#;
+    assert_eq!(
+        js(input),
+        format!(r#"const half = total / 2; const u = "{INSIDE}/api";"#)
+    );
+}
+
+#[test]
+fn a_regex_after_a_keyword_is_a_regex() {
+    // `return /…/` is a regex even though an identifier precedes the slash.
+    let input = r#"function f(x) { return /["']/.test(x); } const u = "/api";"#;
+    assert_eq!(
+        js(input),
+        format!(r#"function f(x) {{ return /["']/.test(x); }} const u = "{INSIDE}/api";"#)
+    );
+}
+
+#[test]
+fn each_literal_of_a_concatenation_is_mapped_on_its_own() {
+    // Mapping the first literal keeps the concatenation meaning what it meant:
+    // the prefix plus the same query.
+    assert_eq!(
+        js(r#"fetch("/api" + query)"#),
+        format!(r#"fetch("{INSIDE}/api" + query)"#)
+    );
+}
+
+#[test]
+fn a_javascript_body_with_nothing_to_map_is_byte_identical() {
+    let input = "const a = 1; // a comment\nconst b = `x${a}`;\nconst c = /[a-z]+/g;\n";
+    assert_eq!(js(input), input);
+}
+
+#[test]
+fn a_json_url_field_is_mapped() {
+    assert_eq!(
+        json(r#"{"url":"/api/x","name":"x"}"#),
+        format!(r#"{{"url":"{INSIDE}/api/x","name":"x"}}"#)
+    );
+    assert_eq!(
+        json(r#"["/a","https://cdn.other.test/b","plain"]"#),
+        format!(r#"["{INSIDE}/a","https://cdn.other.test/b","plain"]"#)
+    );
+}
+
+#[test]
+fn a_json_string_with_an_escape_or_a_space_is_left_alone() {
+    for input in [
+        r#"{"url":"\/api"}"#,
+        r#"{"url":" /api "}"#,
+        r#"{"url":"api"}"#,
+    ] {
+        assert_eq!(json(input), input);
+    }
+}
+
+#[test]
+fn a_json_body_with_nothing_to_map_is_byte_identical() {
+    let input = r#"{"a":1,"b":[true,null],"c":"text"}"#;
+    assert_eq!(json(input), input);
+}
+
+#[test]
+fn a_request_built_by_a_fetched_script_is_mapped() {
+    // The same pass over a `.js` response: the worker hands a JS body to the JS
+    // grammar, not to the attribute one.
+    let input = r#"addEventListener("click", () => fetch("/api/click", { method: "POST" }));"#;
+    assert_eq!(
+        js(input),
+        format!(
+            r#"addEventListener("click", () => fetch("{INSIDE}/api/click", {{ method: "POST" }}));"#
+        )
+    );
 }

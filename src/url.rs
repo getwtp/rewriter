@@ -47,6 +47,16 @@ pub fn map_bytes(value: &[u8], origin: &str, prefix: &str) -> Option<Vec<u8>> {
     Some(inside(prefix, origin, tail))
 }
 
+/// [`map_bytes`], for a value that is exactly a URL: surrounding whitespace
+/// makes the value longer than the URL it holds, so a string literal holding it
+/// is not a URL and mapping it would change what the program reads.
+pub fn map_value(value: &[u8], origin: &str, prefix: &str) -> Option<Vec<u8>> {
+    if trim(value).len() != value.len() {
+        return None;
+    }
+    map_bytes(value, origin, prefix)
+}
+
 /// Whether `origin` is a URL this pass can compare values against: an absolute
 /// `scheme://authority` with a scheme a browser would write.
 pub fn is_absolute_url(origin: &str) -> bool {
