@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.2.0 — 2026-12-17
+
+The release where the pass reads the rest of a page, and stops needing the whole
+body in memory. Both additions keep the crate's one rule: a value that is
+exactly a URL on the target origin is re-expressed, and everything else comes
+back byte for byte.
+
+- **A JavaScript string pass.** A string or template literal whose whole value
+  is a URL is mapped: `fetch("/api")` becomes `fetch("/sw/http://host/api")`. A
+  literal with an escape, a template with `${}`, a relative URL, another origin,
+  and every URL built at run time are left alone. Comments and regex literals are
+  skipped with the lexical rules a tokenizer uses, never parsed; a regex is
+  copied through, never rewritten. `<script>` bodies are routed by their `type`
+  (`module` and the JavaScript MIME types to the JS pass, `application/json`,
+  `application/ld+json`, `importmap` and `speculationrules` to JSON, anything
+  else copied through).
+- **A JSON string pass.** `{"url":"/api"}` becomes `{"url":"/sw/http://host/api"}`.
+  An escaped string is left alone, because its bytes are not its value; a
+  response of `application/json` and a JSON `<script>` both go through it.
+- **A streaming scanner.** `stream::Stream` reads a body in chunks with a 64 KiB
+  carry and no whole-body buffer; a construct past the carry is copied through
+  and counted rather than held. The worker can now map a body over its 2 MiB
+  buffer instead of streaming it unrewritten. `tests/stream.rs` asserts the
+  streaming and buffered passes produce identical bytes for every grammar at
+  every chunk boundary, and that a four-megabyte body streams with the carry
+  under its bound.
+- **The boundary grows** `rwa_rewrite_js`, `rwa_rewrite_json` and the
+  `rwa_stream_*` calls, with `-4` a stale handle, `-5` no free stream slot and
+  `-6` output over the pending bound. The buffered calls and their return codes
+  are unchanged.
+- `rewriter.wasm` is 75,555 bytes, up from 42,273 for `v0.1.1`: three more
+  grammars and a streaming driver. There is no size budget — CI runs the
+  artifact rather than weighing it — so this is recorded, not judged.
+
 ## 0.1.1 — 2026-12-15
 
 A patch release. Nothing the pass already mapped changed meaning, and every

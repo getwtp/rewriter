@@ -33,7 +33,18 @@ const EXPORTS = [
   "rwa_dealloc",
   "rwa_rewrite_html",
   "rwa_rewrite_css",
+  "rwa_rewrite_js",
+  "rwa_rewrite_json",
   "rwa_bound",
+  "rwa_stream_open",
+  "rwa_stream_write",
+  "rwa_stream_read",
+  "rwa_stream_pending",
+  "rwa_stream_end",
+  "rwa_stream_close",
+  "rwa_stream_skipped",
+  "rwa_stream_carry_max",
+  "rwa_stream_out_max",
 ];
 for (const name of EXPORTS) {
   if (!(name in core)) fail(`the module exports no ${name}`);
@@ -56,7 +67,13 @@ function rewrite(kind, body, origin, prefix, cap) {
     mem().set(body, input);
     mem().set(origin, org);
     mem().set(prefix, pre);
-    const call = kind === "css" ? core.rwa_rewrite_css : core.rwa_rewrite_html;
+    const call = {
+      html: core.rwa_rewrite_html,
+      css: core.rwa_rewrite_css,
+      js: core.rwa_rewrite_js,
+      json: core.rwa_rewrite_json,
+    }[kind];
+    if (!call) fail(`no pass for ${kind}`);
     const n = call(
       input,
       body.length,
@@ -87,6 +104,78 @@ for (const want of [
   `url(${INSIDE}/bg.png)`,
 ]) {
   if (!mapped.body.includes(want)) fail(`a mapped page is missing ${want}: ${mapped.body}`);
+}
+
+const js = rewrite(
+  "js",
+  encoder.encode('fetch("/api"); const u = "rel";'),
+  ORIGIN,
+  PREFIX,
+);
+same("a js body", js.body, `fetch("${INSIDE}/api"); const u = "rel";`);
+
+const json = rewrite(
+  "json",
+  encoder.encode('{"url":"/api","n":1}'),
+  ORIGIN,
+  PREFIX,
+);
+same("a json body", json.body, `{"url":"${INSIDE}/api","n":1}`);
+
+// The streaming boundary: a body fed in chunks, drained, ended and closed.
+function streamed(kind, body, chunk) {
+  const org = core.rwa_alloc(ORIGIN.length);
+  const pre = core.rwa_alloc(PREFIX.length);
+  new Uint8Array(core.memory.buffer).set(ORIGIN, org);
+  new Uint8Array(core.memory.buffer).set(PREFIX, pre);
+  const handle = core.rwa_stream_open(kind, org, ORIGIN.length, pre, PREFIX.length);
+  core.rwa_dealloc(org, ORIGIN.length);
+  core.rwa_dealloc(pre, PREFIX.length);
+  if (handle < 1) fail(`a stream did not open: ${handle}`);
+  const out = [];
+  const cap = core.rwa_stream_out_max();
+  const buf = core.rwa_alloc(cap);
+  drain();
+  for (let at = 0; at < body.length; at += chunk) {
+    const piece = body.subarray(at, Math.min(at + chunk, body.length));
+    const input = core.rwa_alloc(piece.length);
+    new Uint8Array(core.memory.buffer).set(piece, input);
+    const pending = core.rwa_stream_write(handle, input, piece.length);
+    core.rwa_dealloc(input, piece.length);
+    if (pending < 0) fail(`a stream write refused with ${pending}`);
+    drain();
+  }
+  const tail = core.rwa_stream_end(handle);
+  if (tail < 0) fail(`a stream end refused with ${tail}`);
+  drain();
+  const skipped = core.rwa_stream_skipped(handle);
+  core.rwa_stream_close(handle);
+  core.rwa_dealloc(buf, cap);
+  return { text: decoder.decode(Uint8Array.from(out)), skipped };
+
+  function drain() {
+    for (;;) {
+      const pending = core.rwa_stream_pending(handle);
+      if (pending < 0) fail(`a stream pending refused with ${pending}`);
+      if (pending === 0) return;
+      const n = core.rwa_stream_read(handle, buf, pending);
+      if (n <= 0) fail(`a stream read returned ${n}`);
+      const view = new Uint8Array(core.memory.buffer, buf, n);
+      for (const byte of view) out.push(byte);
+    }
+  }
+}
+
+const streamedPage = streamed(0, encoder.encode('<img src="/a.png"><img src="/b.png">'), 3);
+same(
+  "a streamed page",
+  streamedPage.text,
+  `<img src="${INSIDE}/a.png"><img src="${INSIDE}/b.png">`,
+);
+same("a streamed page with no gap", streamedPage.skipped, 0);
+same("the stream carry", core.rwa_stream_carry_max(), 65536);
+if (core.rwa_stream_out_max() <= core.rwa_stream_carry_max()) {
+  fail("the output bound is not bigger than the carry");
 }
 
 const css = rewrite(

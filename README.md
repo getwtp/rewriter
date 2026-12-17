@@ -1,7 +1,9 @@
 # The rewriter
 
 Prefix mapping for a response body: the pass that keeps a page's URLs inside
-`/sw/` so the service worker carries them.
+`/sw/` so the service worker carries them — in HTML attributes and CSS `url()`,
+in a JavaScript string literal whose whole value is a URL, in a JSON string
+value, and over a body that arrives in chunks instead of being held whole.
 
 ```sh
 cd rewriter && cargo test && cargo clippy --all-targets && cargo fmt --check
@@ -26,6 +28,8 @@ relay, and the page is missing pieces. The corpus recorded exactly that as
 | HTML `style` attribute and `<style>` block | `url()` values | `background: url(/bg.png)` |
 | HTML `content` of a `<meta http-equiv="refresh">` | the `url=` value only | `content="0; url=/next"` → `content="0; url=/sw/http://host/next"` |
 | A CSS response body | `url()` values | `@font-face { src: url(/f.woff2) }` |
+| A JS response body, or a `<script>` whose `type` is JavaScript | a string literal whose **whole** value is a URL | `fetch("/api")` → `fetch("/sw/http://host/api")` |
+| A JSON response body, or a `<script type="application/json">` | a string value whose whole value is a URL | `{"url":"/api"}` → `{"url":"/sw/http://host/api"}` |
 
 Nothing else. A relative URL is left alone (it already works), a URL on another
 origin is left alone (that traffic was going direct), and a `mailto:`, `data:`,
@@ -42,12 +46,14 @@ page's. `http-equiv` may come before or after `content`.
 
 - **Not a DOM.** No tree, no document model, no interpretation. A scanner that
   copies bytes and looks only at the values it is about to write.
-- **Not the JS pass.** `<script>` bodies are copied verbatim; a URL inside a
-  JavaScript string is the JS pass's problem, and guessing at it from outside
-  would corrupt programs.
-- **Not a stream.** The worker buffers a body up to 2 MiB and rewrites it whole;
-  past that cap the response streams unrewritten. Bounded memory first, rewriting
-  when it fits. A streaming scanner is the next step, not this one.
+- **Not a JavaScript parser or an interpreter.** The JS pass is lexical: it finds
+  string and template literals, and it maps one only when its whole value is a
+  URL. A URL assembled at run time — by `+`, by a template with `${}`, by
+  `String.replace`, from user input — is left exactly as written. That is a gap
+  a proxy client can see, not a rewrite this pass pretends to make.
+- **Not a resolver.** It does not resolve a relative URL, follow a redirect, or
+  know what a page intends; it compares a value to the target origin and
+  re-expresses the ones that point at it.
 - **Not a cache, a sandbox, or a policy engine.** It maps URLs and has no opinion
   about the page.
 
@@ -74,6 +80,21 @@ const n = rwa_rewrite_html(input, len, origin, o_len, prefix, p_len, out, cap);
 | `-1` | `RWA_ERR_SHORT_OUTPUT` | `out_cap` is short of the mapped body; nothing was written. Retry with at least `rwa_bound` |
 | `-2` | `RWA_ERR_BAD_CONFIG` | `origin` or `prefix` is not UTF-8, or `origin` is not an absolute `scheme://authority` URL |
 | `-3` | `RWA_ERR_BAD_SPAN` | `out` is null, or a span that needs reading is null |
+
+The streaming boundary is `rwa_stream_open/write/read/pending/end/close`, with
+`rwa_stream_carry_max()` (65536) and `rwa_stream_out_max()` (1048576) as the two
+bounds, plus `-4` a handle that does not exist, `-5` every stream slot in use,
+and `-6` a write that produced more pending output than the bound allows, which
+also closes the stream rather than losing the bytes silently.
+
+```js
+const h = rwa_stream_open(0 /* html */, origin, o_len, prefix, p_len);
+let n = rwa_stream_write(h, chunk, chunk_len);   // >= 0: bytes pending
+rwa_stream_read(h, out, out_len);                // drain, in order
+n = rwa_stream_end(h);                           // flush the carry
+rwa_stream_skipped(h);                           // bytes a construct over the carry left unmapped
+rwa_stream_close(h);
+```
 
 A host that cannot tell a short buffer from a wrong origin never learns that it
 has stopped rewriting, so the two are separate codes: `-1` is worth a second
