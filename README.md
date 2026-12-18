@@ -128,6 +128,29 @@ rather than close, and `probe` refuses one that does not match. The name section
 stays in `rewriter.wasm` because it is 8.8 KiB of a 77.2 KiB module; the map is
 published anyway, since a copied file outlives a section.
 
+## Rebuilding a release
+
+The compiler is pinned in [rust-toolchain.toml](rust-toolchain.toml): rustup
+installs that version, `clippy`, `rustfmt` and `wasm32-unknown-unknown` on the
+first `cargo` command, and CI refuses to build on any other. So a published
+asset can be rebuilt from its tag instead of only on the runner that happened
+to make it. `v0.2.1` is **79,099 bytes**, sha256
+`1f06fabce8449542da19e17bcc645008ea08b852c1e3171157302aa7569990d9`. Three
+commands at the tag rebuild it, and the last must print that digest:
+
+```sh
+git checkout v0.2.1 && git checkout main -- tools/wasm-names.mjs   # this tag predates the map tool
+cargo build --release --target wasm32-unknown-unknown
+node tools/wasm-names.mjs emit target/wasm32-unknown-unknown/release/rewriter.wasm dist/rewriter.wasm dist/rewriter.names.json --keep-name && sha256sum dist/rewriter.wasm
+```
+
+What the bytes depend on is the compiler, the target, the flags and the host:
+`rustc 1.100.1`, `wasm32-unknown-unknown`, the default release profile, no
+`RUSTFLAGS` — and `x86_64-unknown-linux-gnu`, which is what CI runs. The same
+rustc on Windows embeds `\`-separated source paths where this module has `/`,
+which is 79,100 bytes and a different digest, so rebuild on Linux. A tag needs
+no toolchain installation of its own: the pin travels with the checkout.
+
 ## Rules
 
 - Every behaviour is a case in `tests/grammar.rs`, named for the behaviour.

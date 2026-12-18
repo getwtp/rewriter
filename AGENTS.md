@@ -48,4 +48,7 @@ node tools/wasm-names.mjs probe dist/rewriter.wasm dist/rewriter.names.json --ca
    ships beside `rewriter.wasm`, and the release body carries the `rustc -Vv`,
    the toolchain in force, the flags and every asset's sha256. A trap names an
    index the binary cannot resolve, and a binary whose compiler is unrecorded
-   cannot be rebuilt; both make a release unanswerable.
+   cannot be rebuilt; both make a release unanswerable. The compiler is
+   `rust-toolchain.toml`'s pin, never the runner's default: moving it is a
+   commit that says which release was built with the new one, and README.md
+   carries the commands that rebuild the published asset.
