@@ -28,6 +28,8 @@ cargo clippy --all-targets       # must be clean; clippy::all is denied
 cargo fmt --check
 cargo build --release --target wasm32-unknown-unknown   # rewriter.wasm
 node tests/wasm-smoke.mjs        # the built wasm, called the way the worker calls it
+node tools/wasm-names.mjs emit target/wasm32-unknown-unknown/release/rewriter.wasm dist/rewriter.wasm dist/rewriter.names.json --keep-name
+node tools/wasm-names.mjs probe dist/rewriter.wasm dist/rewriter.names.json --call rwa_dealloc --args 268435440,16
 ```
 
 ## Rules
@@ -42,3 +44,8 @@ node tests/wasm-smoke.mjs        # the built wasm, called the way the worker cal
 5. **Commits**: imperative subject under ~70 characters, body explains why,
    always pushed. Tags `v*` publish `rewriter.wasm` as a release asset, which is
    what consumers pin.
+6. **A release names its functions and its compiler.** `rewriter.names.json`
+   ships beside `rewriter.wasm`, and the release body carries the `rustc -Vv`,
+   the toolchain in force, the flags and every asset's sha256. A trap names an
+   index the binary cannot resolve, and a binary whose compiler is unrecorded
+   cannot be rebuilt; both make a release unanswerable.

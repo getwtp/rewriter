@@ -108,6 +108,26 @@ right for every target — 9x is short of a body of `url(/)` against a 54-byte
 origin — and a refused call is silent in the worker, so the page just loads
 with its root-absolute URLs intact.
 
+## Reading a trap
+
+A trap names an index and stops there:
+
+    RuntimeError: unreachable at wasm://wasm/00266d6e:wasm-function[1701]
+
+Every release publishes `rewriter.names.json` beside `rewriter.wasm`, mapping
+each function index to the symbol the linker emitted for the build that
+produced those bytes.
+
+```sh
+node tools/wasm-names.mjs resolve rewriter.names.json 1701
+```
+
+The map holds only for the module whose `sha256` it records — indices move when
+the compiler, the flags or the code move, so a map from another build is wrong
+rather than close, and `probe` refuses one that does not match. The name section
+stays in `rewriter.wasm` because it is 8.8 KiB of a 77.2 KiB module; the map is
+published anyway, since a copied file outlives a section.
+
 ## Rules
 
 - Every behaviour is a case in `tests/grammar.rs`, named for the behaviour.
